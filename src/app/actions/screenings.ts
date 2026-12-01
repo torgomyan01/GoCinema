@@ -9,6 +9,10 @@ import { findPackageBookingConflictForScreening } from '@/app/actions/package-bo
 import { returnOrderItemStock } from '@/lib/product-units';
 import { recalculateBalance } from '@/lib/bonus';
 import { requireAdmin } from '@/lib/require-auth';
+import {
+  createScreeningRecord,
+  getDefaultHallId,
+} from '@/lib/screening-write';
 
 const screeningListInclude = {
   movie: {
@@ -59,23 +63,8 @@ export interface UpdateScreeningData extends Partial<CreateScreeningData> {
   id: number;
 }
 
-// Helper function to get or create the default hall (we have only one hall)
 async function getDefaultHall() {
-  let hall = await prisma.hall.findFirst({
-    orderBy: { id: 'asc' },
-  });
-
-  if (!hall) {
-    // Create default hall if it doesn't exist
-    hall = await prisma.hall.create({
-      data: {
-        name: 'Գլխավոր դահլիճ',
-        capacity: 80,
-      },
-    });
-  }
-
-  return hall.id;
+  return getDefaultHallId();
 }
 
 export async function getScreenings(
@@ -171,130 +160,22 @@ export async function getScreeningById(id: number) {
   }
 }
 
-export async function createScreening(data: CreateScreeningData) {
-  try {
-    if (!(await requireAdmin())) {
-      return {
+export async function createScreening(
+  data: CreateScreeningData
+): Promise<Awaited<ReturnType<typeof createScreeningRecord>>> {
+  if (!(await requireAdmin())) {
+    return {
       success: false,
       error: 'Մուտքն արգելված է',
     };
-    }
+  }
 
-    // Validation
-    if (!data.movieId || !data.startTime || !data.endTime) {
-      return {
-        success: false,
-        error: 'Բոլոր պարտադիր դաշտերը պետք է լրացված լինեն',
-      };
-    }
-
-    // Auto-set hallId to default hall (we have only one hall)
-    const hallId = data.hallId || (await getDefaultHall());
-
-    const startTime = new Date(data.startTime);
-    const endTime = new Date(data.endTime);
-
-    // if (endTime <= startTime) {
-    //   return {
-    //     success: false,
-    //     error: 'Ավարտի ժամը պետք է լինի ավելի ուշ, քան սկզբի ժամը',
-    //   };
-    // }
-
-    // Check for overlapping screenings in the same hall
-    const overlapping = await prisma.screening.findFirst({
-      where: {
-        hallId: hallId,
-        OR: [
-          {
-            startTime: {
-              lte: startTime,
-            },
-            endTime: {
-              gte: startTime,
-            },
-          },
-          {
-            startTime: {
-              lte: endTime,
-            },
-            endTime: {
-              gte: endTime,
-            },
-          },
-          {
-            startTime: {
-              gte: startTime,
-            },
-            endTime: {
-              lte: endTime,
-            },
-          },
-        ],
-      },
-    });
-
-    if (overlapping) {
-      return {
-        success: false,
-        error: 'Այս ժամանակահատվածում դահլիճը արդեն զբաղված է',
-      };
-    }
-
-    // Փաթեթի պատվերի (Private Party և այլն) բախում — արգելում ենք
-    const packageConflict = await findPackageBookingConflictForScreening(
-      startTime,
-      endTime
-    );
-    if (packageConflict) {
-      return {
-        success: false,
-        error: packageConflict,
-      };
-    }
-
-    const screening = await prisma.screening.create({
-      data: {
-        movieId: data.movieId,
-        hallId: hallId,
-        startTime,
-        endTime,
-        basePrice: data.basePrice || 2000,
-      },
-      include: {
-        movie: {
-          select: {
-            id: true,
-            title: true,
-            image: true,
-            duration: true,
-          },
-        },
-        hall: {
-          select: {
-            id: true,
-            name: true,
-            capacity: true,
-          },
-        },
-      },
-    });
-
+  const result = await createScreeningRecord(data);
+  if (result.success) {
     revalidatePath('/admin/screenings');
     revalidatePath('/schedule');
-
-    return {
-      success: true,
-      screening,
-      message: 'Ցուցադրությունը հաջողությամբ ավելացվեց',
-    };
-  } catch (error: any) {
-    console.error('[Create Screening] Error:', error);
-    return {
-      success: false,
-      error: 'Ցուցադրություն ավելացնելիս սխալ է տեղի ունեցել',
-    };
   }
+  return result;
 }
 
 export async function updateScreening(data: UpdateScreeningData) {

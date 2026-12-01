@@ -1,5 +1,6 @@
 import {
   Home,
+  BookOpen,
   Film,
   Calendar,
   Grid3x3,
@@ -42,6 +43,13 @@ export const adminMenuItems: AdminMenuItem[] = [
     href: '/admin',
     color: 'text-purple-600',
     bgColor: 'bg-purple-50',
+  },
+  {
+    title: 'Հրահանգներ',
+    icon: BookOpen,
+    href: '/admin/guide',
+    color: 'text-sky-600',
+    bgColor: 'bg-sky-50',
   },
   {
     title: 'Հաճախորդի մուտք',

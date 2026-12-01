@@ -912,3 +912,17 @@ model ProducerRoyaltyTransfer {
   @@index([transferredById])
   @@map("producer_royalty_transfers")
 }
+
+/// Ագենտի API բանալիներ (ֆիլմ և ցուցադրություն)։ Պահվում է միայն hash-ը։
+model ContentAgentKey {
+  id         Int       @id @default(autoincrement())
+  name       String    @db.VarChar(80)
+  keyPrefix  String    @db.VarChar(16)
+  keyHash    String    @unique @db.VarChar(64)
+  createdAt  DateTime  @default(now())
+  lastUsedAt DateTime?
+  revokedAt  DateTime?
+
+  @@index([revokedAt])
+  @@map("content_agent_keys")
+}

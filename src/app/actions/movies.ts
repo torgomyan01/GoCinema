@@ -4,6 +4,7 @@ import { prisma } from '@/lib/prisma';
 import { revalidatePath } from 'next/cache';
 import { occupiedTicketWhere } from '@/lib/reservation';
 import { requireAdmin } from '@/lib/require-auth';
+import { createMovieRecord } from '@/lib/movie-write';
 
 export interface CreateMovieData {
   title: string;
@@ -197,89 +198,22 @@ export async function getMovieBySlug(slug: string) {
   }
 }
 
-export async function createMovie(data: CreateMovieData) {
-  try {
-    if (!(await requireAdmin())) {
-      return {
+export async function createMovie(
+  data: CreateMovieData
+): Promise<Awaited<ReturnType<typeof createMovieRecord>>> {
+  if (!(await requireAdmin())) {
+    return {
       success: false,
       error: 'Մուտքն արգելված է',
     };
-    }
+  }
 
-    // Validation
-    if (!data.title || !data.duration || !data.genre || !data.releaseDate) {
-      return {
-        success: false,
-        error: 'Բոլոր պարտադիր դաշտերը պետք է լրացված լինեն',
-      };
-    }
-
-    // Generate slug if not provided
-    const slug =
-      data.slug ||
-      data.title
-        .toLowerCase()
-        .replace(/[^a-z0-9]+/g, '-')
-        .replace(/(^-|-$)/g, '');
-
-    // Check if slug already exists
-    const existingMovie = await prisma.movie.findFirst({
-      where: { slug },
-    });
-
-    if (existingMovie) {
-      return {
-        success: false,
-        error: 'Այս slug-ով ֆիլմ արդեն գոյություն ունի',
-      };
-    }
-
-    const producerIds = (data.producerIds ?? []).filter((id) => id > 0);
-    const companyIds = (data.companyIds ?? []).filter((id) => id > 0);
-    const movie = await prisma.movie.create({
-      data: {
-        title: data.title,
-        slug,
-        image: data.image || null,
-        duration: data.duration,
-        rating: data.rating ?? 0,
-        ageRating: data.ageRating || null,
-        genre: data.genre,
-        releaseDate: new Date(data.releaseDate),
-        description: data.description || null,
-        trailerUrl: data.trailerUrl || null,
-        contractUrl: data.contractUrl || null,
-        contractName: data.contractName || null,
-        isActive: data.isActive !== undefined ? data.isActive : true,
-        reportFrequency: data.reportFrequency || 'weekly',
-        ...(producerIds.length > 0 && {
-          producers: { connect: producerIds.map((id) => ({ id })) },
-        }),
-        ...(companyIds.length > 0 && {
-          companies: { connect: companyIds.map((id) => ({ id })) },
-        }),
-      },
-      include: {
-        producers: { select: { id: true, name: true, phone: true } },
-        companies: { select: { id: true, name: true, tin: true } },
-      },
-    });
-
+  const result = await createMovieRecord(data);
+  if (result.success) {
     revalidatePath('/admin/movies');
     revalidatePath('/movies');
-
-    return {
-      success: true,
-      movie,
-      message: 'Ֆիլմը հաջողությամբ ավելացվեց',
-    };
-  } catch (error: any) {
-    console.error('[Create Movie] Error:', error);
-    return {
-      success: false,
-      error: 'Ֆիլմ ավելացնելիս սխալ է տեղի ունեցել',
-    };
   }
+  return result;
 }
 
 export async function updateMovie(data: UpdateMovieData) {

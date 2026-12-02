@@ -16,18 +16,16 @@ import {
 import Link from 'next/link';
 import Image from 'next/image';
 import { useSession } from 'next-auth/react';
-import ScheduleFilter from './schedule-filter';
+import ScheduleFilter, {
+  EMPTY_SCHEDULE_FILTERS,
+  applyScheduleFilters,
+  countActiveFilters,
+  type ScheduleFilters,
+} from './schedule-filter';
 import { getScreenings } from '@/app/actions/screenings';
-import { getMovies } from '@/app/actions/movies';
 import { SITE_URL } from '@/utils/consts';
-import { formatDateHy, formatTimeHy } from '@/lib/format';
+import { formatDateHy, formatTimeHy, formatDateKey } from '@/lib/format';
 import { isOccupiedTicketStatus } from '@/lib/reservation';
-
-interface Movie {
-  id: number;
-  title: string;
-  slug?: string | null;
-}
 
 interface Screening {
   id: number;
@@ -56,10 +54,10 @@ interface Screening {
 
 export default function SchedulePageClient() {
   const { data: session, status } = useSession();
-  const [selectedDate, setSelectedDate] = useState<Date | null>(null);
-  const [selectedMovie, setSelectedMovie] = useState<number | null>(null);
+  const [filters, setFilters] = useState<ScheduleFilters>(
+    EMPTY_SCHEDULE_FILTERS
+  );
   const [allScreenings, setAllScreenings] = useState<Screening[]>([]);
-  const [movies, setMovies] = useState<Movie[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [showLoginModal, setShowLoginModal] = useState(false);
 
@@ -68,10 +66,7 @@ export default function SchedulePageClient() {
     const loadData = async () => {
       setIsLoading(true);
       try {
-        const [screeningsResult, moviesResult] = await Promise.all([
-          getScreenings(),
-          getMovies(),
-        ]);
+        const screeningsResult = await getScreenings();
 
         if (screeningsResult.success && screeningsResult.screenings) {
           // Get all screenings (including past ones for display)
@@ -87,16 +82,6 @@ export default function SchedulePageClient() {
           }));
           setAllScreenings(allScreeningsData);
         }
-
-        if (moviesResult.success && moviesResult.movies) {
-          setMovies(
-            moviesResult.movies.map((m) => ({
-              id: m.id,
-              title: m.title,
-              slug: m.slug || undefined,
-            }))
-          );
-        }
       } catch (err) {
         console.error('Error loading schedule data:', err);
       } finally {
@@ -108,30 +93,18 @@ export default function SchedulePageClient() {
   }, []);
 
   // Helper function to get date key consistently
-  const getDateKeyFromScreening = (screening: Screening): string => {
-    const date = new Date(screening.startTime);
-    // Normalize date to local timezone
-    const year = date.getFullYear();
-    const month = date.getMonth();
-    const day = date.getDate();
-    // Format as YYYY-MM-DD directly without ISO conversion
-    const monthStr = String(month + 1).padStart(2, '0');
-    const dayStr = String(day).padStart(2, '0');
-    return `${year}-${monthStr}-${dayStr}`;
-  };
+  // Երևանի օրվա բանալի (YYYY-MM-DD)՝ ֆիլտրի հետ նույն տրամաբանությամբ
+  const getDateKeyFromScreening = (screening: Screening): string =>
+    formatDateKey(screening.startTime);
 
   // Filter screenings
-  const filteredScreenings = useMemo(() => {
-    let filtered: Screening[] = [...allScreenings];
+  const filteredScreenings = useMemo(
+    () => applyScheduleFilters(allScreenings, filters),
+    [allScreenings, filters]
+  );
 
-    if (selectedMovie) {
-      filtered = filtered.filter(
-        (screening) => screening.movie?.id === selectedMovie
-      );
-    }
-
-    return filtered;
-  }, [allScreenings, selectedMovie]);
+  const activeFilterCount = countActiveFilters(filters);
+  const hasDateFilter = filters.datePreset !== 'all';
 
   // Group screenings by date
   const screeningsByDate = useMemo(() => {
@@ -161,23 +134,25 @@ export default function SchedulePageClient() {
 
     // Convert to Date array and sort
     const datesArray = Array.from(uniqueDates)
-      .map((dateStr) => {
-        // Parse YYYY-MM-DD string and create Date in local timezone
-        const [year, month, day] = dateStr.split('-').map(Number);
-        return new Date(year, month - 1, day);
-      })
-      .sort((a, b) => a.getTime() - b.getTime());
+      .sort()
+      // Երևանի կեսօր՝ ժամային գոտու շեղումներից խուսափելու համար
+      .map((dateStr) => new Date(`${dateStr}T12:00:00+04:00`));
 
     // Split into past and current/future days
     const pastDays = datesArray.filter((d) => isPast(d));
     const currentAndFutureDays = datesArray.filter((d) => !isPast(d));
 
-    // Show only last 2 past days
-    const visiblePastDays =
-      pastDays.length > 2 ? pastDays.slice(pastDays.length - 2) : pastDays;
+    // Ամսաթվի ֆիլտրի դեպքում ցույց ենք տալիս բոլոր համապատասխան օրերը,
+    // հակառակ դեպքում՝ ավարտվածներից միայն վերջին 2-ը
+    const visiblePastDays = hasDateFilter
+      ? pastDays
+      : pastDays.length > 2
+        ? pastDays.slice(pastDays.length - 2)
+        : pastDays;
 
     return [...visiblePastDays, ...currentAndFutureDays];
-  }, [filteredScreenings]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [filteredScreenings, hasDateFilter]);
 
   const formatDate = (date: Date | string) =>
     formatDateHy(date, { weekday: true });
@@ -194,34 +169,18 @@ export default function SchedulePageClient() {
     return capacity - bookedTickets;
   };
 
-  const isToday = (date: Date | string) => {
-    const d = typeof date === 'string' ? new Date(date) : date;
-    const today = new Date();
-    return (
-      d.getDate() === today.getDate() &&
-      d.getMonth() === today.getMonth() &&
-      d.getFullYear() === today.getFullYear()
-    );
-  };
-
-  function isPast(date: Date) {
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-    const checkDate = new Date(date);
-    checkDate.setHours(0, 0, 0, 0);
-    return checkDate < today;
+  // Բոլոր համեմատությունները՝ Երևանի օրացույցով
+  function isToday(date: Date | string) {
+    return formatDateKey(date) === formatDateKey(new Date());
   }
 
-  const getDateKey = (date: Date) => {
-    // Normalize date to local timezone to avoid timezone issues
-    const year = date.getFullYear();
-    const month = date.getMonth();
-    const day = date.getDate();
-    // Format as YYYY-MM-DD directly without ISO conversion
-    const monthStr = String(month + 1).padStart(2, '0');
-    const dayStr = String(day).padStart(2, '0');
-    return `${year}-${monthStr}-${dayStr}`;
-  };
+  function isPast(date: Date) {
+    return formatDateKey(date) < formatDateKey(new Date());
+  }
+
+  function getDateKey(date: Date) {
+    return formatDateKey(date);
+  }
 
   const handleBookingClick = (e: React.MouseEvent, screeningId: number) => {
     if (status !== 'authenticated' || !session) {
@@ -252,13 +211,11 @@ export default function SchedulePageClient() {
           </p>
         </motion.div>
 
-        {/* Filter - Only Movie Filter */}
+        {/* Filter */}
         <ScheduleFilter
-          selectedDate={null}
-          onDateChange={() => {}}
-          selectedMovie={selectedMovie}
-          onMovieChange={setSelectedMovie}
-          movies={movies}
+          screenings={allScreenings}
+          filters={filters}
+          onChange={setFilters}
         />
 
         {/* Schedule Days List */}
@@ -274,13 +231,22 @@ export default function SchedulePageClient() {
               Ցուցադրություններ չեն գտնվել
             </p>
             <p className="text-gray-500">
-              {selectedMovie
+              {activeFilterCount > 0
                 ? 'Փորձեք փոխել ֆիլտրի պարամետրերը'
                 : 'Այս պահին ցուցադրություններ չկան'}
             </p>
+            {activeFilterCount > 0 && (
+              <button
+                type="button"
+                onClick={() => setFilters(EMPTY_SCHEDULE_FILTERS)}
+                className="mt-4 rounded-lg bg-gradient-to-r from-purple-600 to-pink-600 px-5 py-2 text-sm font-semibold text-white shadow-md hover:from-purple-700 hover:to-pink-700"
+              >
+                Մաքրել ֆիլտրերը
+              </button>
+            )}
           </div>
         ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 mb-8">
+          <div className="grid grid-cols-2 lg:grid-cols-3 gap-2.5 sm:gap-4 md:gap-6 mb-8 items-start">
             {allDays.map((day, dayIndex) => {
               const dateKey = getDateKey(day);
               const dayScreenings = screeningsByDate[dateKey] || [];
@@ -294,7 +260,7 @@ export default function SchedulePageClient() {
                   whileInView={{ opacity: 1, y: 0 }}
                   viewport={{ once: true }}
                   transition={{ duration: 0.4, delay: dayIndex * 0.05 }}
-                  className={`group bg-white rounded-2xl shadow-lg border overflow-hidden transition-all duration-300 ${
+                  className={`group min-w-0 bg-white rounded-xl sm:rounded-2xl shadow-lg border overflow-hidden transition-all duration-300 ${
                     isTodayDate
                       ? 'border-purple-500/80 shadow-purple-200'
                       : isPastDate
@@ -304,30 +270,30 @@ export default function SchedulePageClient() {
                 >
                   {/* Day Header */}
                   <div
-                    className={`p-5 md:p-6 ${
+                    className={`p-2.5 sm:p-5 md:p-6 ${
                       isTodayDate
                         ? 'bg-gradient-to-r from-purple-600 to-pink-600 text-white'
                         : 'bg-gradient-to-r from-slate-50 to-slate-100 border-b border-gray-200'
                     }`}
                   >
-                    <div className="flex items-center justify-between">
-                      <div className="flex items-start gap-3">
-                        <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-white/10 ring-1 ring-white/40">
-                          <span className="text-xl font-semibold">
+                    <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                      <div className="flex min-w-0 items-start gap-2 sm:gap-3">
+                        <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-white/10 ring-1 ring-white/40 sm:h-10 sm:w-10 sm:rounded-xl">
+                          <span className="text-base font-semibold sm:text-xl">
                             {day.getDate()}
                           </span>
                         </div>
-                        <div>
-                          <div className="text-sm font-semibold uppercase tracking-wide opacity-90">
+                        <div className="min-w-0">
+                          <div className="text-[11px] font-semibold uppercase leading-tight tracking-wide opacity-90 sm:text-sm">
                             {isTodayDate ? 'Այսօր' : formatDate(day)}
                           </div>
                           {!isPastDate && !isTodayDate && (
-                            <div className="text-xs opacity-80 mt-1">
+                            <div className="mt-1 hidden text-xs opacity-80 sm:block">
                               Առկա ցուցադրություններ
                             </div>
                           )}
                           {isPastDate && (
-                            <div className="inline-flex items-center gap-1 mt-1 text-xs px-2 py-0.5 rounded-full bg-black/10">
+                            <div className="mt-1 inline-flex items-center gap-1 rounded-full bg-black/10 px-1.5 py-0.5 text-[10px] sm:px-2 sm:text-xs">
                               <span>Ավարտված օր</span>
                             </div>
                           )}
@@ -341,8 +307,8 @@ export default function SchedulePageClient() {
                               : 'text-purple-700'
                           }`}
                         >
-                          <div className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-white/10 md:bg-white/20 text-xs md:text-sm">
-                            <Film className="w-3 h-3" />
+                          <div className="inline-flex items-center gap-1 rounded-full bg-white/10 px-2 py-0.5 text-[11px] sm:px-3 sm:py-1 md:bg-white/20 md:text-sm">
+                            <Film className="h-3 w-3" />
                             <span>{dayScreenings.length} ցուցադրություն</span>
                           </div>
                         </div>
@@ -352,13 +318,13 @@ export default function SchedulePageClient() {
 
                   {/* Screenings List */}
                   {dayScreenings.length === 0 ? (
-                    <div className="text-center py-12 text-gray-400">
-                      <Film className="w-12 h-12 mx-auto mb-3 opacity-30" />
-                      <p className="text-sm">Ցուցադրություններ չկան</p>
+                    <div className="text-center py-8 sm:py-12 text-gray-400">
+                      <Film className="w-8 h-8 sm:w-12 sm:h-12 mx-auto mb-2 sm:mb-3 opacity-30" />
+                      <p className="text-xs sm:text-sm">Ցուցադրություններ չկան</p>
                     </div>
                   ) : (
-                    <div className="p-6 max-h-[600px] overflow-y-auto">
-                      <div className="space-y-3">
+                    <div className="p-2.5 sm:p-6 max-h-[600px] overflow-y-auto">
+                      <div className="space-y-2 sm:space-y-3">
                         {dayScreenings.map((screening) => {
                           const availableSeats = getAvailableSeats(screening);
                           const movieUrl = SITE_URL.MOVIE_DETAIL(
@@ -373,11 +339,11 @@ export default function SchedulePageClient() {
                               key={screening.id}
                               initial={{ opacity: 0, scale: 0.95 }}
                               animate={{ opacity: 1, scale: 1 }}
-                              className="bg-gray-50 rounded-lg p-4 hover:bg-purple-50 transition-colors border border-gray-100 hover:border-purple-200"
+                              className="bg-gray-50 rounded-lg p-2 sm:p-4 hover:bg-purple-50 transition-colors border border-gray-100 hover:border-purple-200"
                             >
                               {/* Movie Image */}
                               {screening.movie?.image && (
-                                <div className="relative w-full h-[200px] mb-3 rounded overflow-hidden">
+                                <div className="relative w-full h-[120px] sm:h-[200px] mb-2 sm:mb-3 rounded overflow-hidden">
                                   <Image
                                     src={screening.movie.image}
                                     alt={screening.movie.title}
@@ -389,14 +355,14 @@ export default function SchedulePageClient() {
 
                               {/* Movie Title */}
                               <Link href={movieUrl}>
-                                <h4 className="font-semibold text-base text-gray-900 mb-2 hover:text-purple-600 transition-colors line-clamp-2">
+                                <h4 className="font-semibold text-[13px] leading-snug sm:text-base text-gray-900 mb-1.5 sm:mb-2 hover:text-purple-600 transition-colors line-clamp-2">
                                   {screening.movie?.title || 'Անհայտ ֆիլմ'}
                                 </h4>
                               </Link>
 
                               {/* Time */}
-                              <div className="flex items-center gap-2 text-sm text-gray-600 mb-2">
-                                <Clock className="w-4 h-4 text-purple-600" />
+                              <div className="flex items-center gap-1.5 sm:gap-2 text-xs sm:text-sm text-gray-600 mb-1.5 sm:mb-2">
+                                <Clock className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0 text-purple-600" />
                                 <span className="font-medium">
                                   {formatTime(screening.startTime)}
                                 </span>
@@ -404,25 +370,31 @@ export default function SchedulePageClient() {
 
                               {/* Hall */}
                               {screening.hall && (
-                                <div className="flex items-center gap-2 text-sm text-gray-500 mb-2">
-                                  <MapPin className="w-4 h-4 text-purple-600" />
-                                  <span>{screening.hall.name}</span>
+                                <div className="flex items-center gap-1.5 sm:gap-2 text-xs sm:text-sm text-gray-500 mb-1.5 sm:mb-2">
+                                  <MapPin className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0 text-purple-600" />
+                                  <span className="truncate">
+                                    {screening.hall.name}
+                                  </span>
                                 </div>
                               )}
 
                               {/* Available Seats */}
-                              <div className="flex items-center gap-2 text-sm mb-3">
-                                <Ticket className="w-4 h-4 text-green-600" />
+                              <div className="flex items-center gap-1.5 sm:gap-2 text-xs sm:text-sm mb-2 sm:mb-3">
+                                <Ticket className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0 text-green-600" />
                                 <span className="text-gray-600">
                                   <span className="font-semibold text-green-600">
                                     {availableSeats}
                                   </span>{' '}
-                                  ազատ նստատեղ
+                                  ազատ
+                                  <span className="hidden sm:inline">
+                                    {' '}
+                                    նստատեղ
+                                  </span>
                                 </span>
                               </div>
 
                               {/* Price */}
-                              <div className="text-lg font-bold text-purple-600 mb-3">
+                              <div className="text-sm sm:text-lg font-bold text-purple-600 mb-2 sm:mb-3">
                                 {screening.basePrice.toLocaleString('hy-AM')} ֏
                               </div>
 
@@ -436,7 +408,7 @@ export default function SchedulePageClient() {
                                 >
                                   <button
                                     disabled={availableSeats === 0}
-                                    className="w-full px-4 py-2 bg-gradient-to-r from-purple-600 to-pink-600 text-white rounded-lg font-semibold hover:from-purple-700 hover:to-pink-700 transition-all disabled:opacity-50 disabled:cursor-not-allowed text-sm"
+                                    className="w-full px-2 py-1.5 sm:px-4 sm:py-2 bg-gradient-to-r from-purple-600 to-pink-600 text-white rounded-lg font-semibold hover:from-purple-700 hover:to-pink-700 transition-all disabled:opacity-50 disabled:cursor-not-allowed text-xs sm:text-sm"
                                   >
                                     {availableSeats === 0
                                       ? 'Վաճառված'

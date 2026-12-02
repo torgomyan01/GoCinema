@@ -2,7 +2,12 @@
 
 import { useState, useMemo } from 'react';
 import MovieCard from './movie-card';
-import MoviesFilter from './movies-filter';
+import MoviesFilter, {
+  EMPTY_MOVIES_FILTERS,
+  applyMoviesFilters,
+  countActiveMovieFilters,
+  type MoviesFilters,
+} from './movies-filter';
 
 interface Movie {
   id: number;
@@ -11,46 +16,34 @@ interface Movie {
   image?: string | null;
   duration: number;
   genre?: string | null;
+  ageRating?: string | null;
+  rating?: number | null;
   releaseDate: Date | string;
 }
 
 interface MoviesListProps {
   movies: Movie[];
-  genres: string[];
+  genres?: string[];
 }
 
-export default function MoviesList({ movies, genres }: MoviesListProps) {
-  const [selectedGenre, setSelectedGenre] = useState<string | null>(null);
-  const [searchQuery, setSearchQuery] = useState('');
+export default function MoviesList({ movies }: MoviesListProps) {
+  const [filters, setFilters] = useState<MoviesFilters>(EMPTY_MOVIES_FILTERS);
 
-  const filteredMovies = useMemo(() => {
-    return movies.filter((movie) => {
-      // Check if movie genre matches selected genre
-      // Handle comma-separated genres
-      const movieGenres = movie.genre
-        ? movie.genre.split(',').map((g: string) => g.trim())
-        : [];
-      const matchesGenre =
-        selectedGenre === null ||
-        movieGenres.some((g: string) => g === selectedGenre);
+  const filteredMovies = useMemo(
+    () => applyMoviesFilters(movies, filters),
+    [movies, filters]
+  );
 
-      // Check if movie title matches search query
-      const matchesSearch =
-        searchQuery === '' ||
-        movie.title.toLowerCase().includes(searchQuery.toLowerCase());
-
-      return matchesGenre && matchesSearch;
-    });
-  }, [movies, selectedGenre, searchQuery]);
+  const hasFilters =
+    countActiveMovieFilters(filters) > 0 || filters.search.trim() !== '';
 
   return (
     <>
       <MoviesFilter
-        genres={genres}
-        selectedGenre={selectedGenre}
-        onGenreChange={setSelectedGenre}
-        searchQuery={searchQuery}
-        onSearchChange={setSearchQuery}
+        movies={movies}
+        filters={filters}
+        onChange={setFilters}
+        resultCount={filteredMovies.length}
       />
 
       {/* Movies Grid */}
@@ -64,6 +57,15 @@ export default function MoviesList({ movies, genres }: MoviesListProps) {
         <div className="text-center py-20">
           <p className="text-xl text-gray-600 mb-4">Ֆիլմեր չեն գտնվել</p>
           <p className="text-gray-500">Փորձեք փոխել որոնման պարամետրերը</p>
+          {hasFilters && (
+            <button
+              type="button"
+              onClick={() => setFilters(EMPTY_MOVIES_FILTERS)}
+              className="mt-4 rounded-lg bg-gradient-to-r from-purple-600 to-pink-600 px-5 py-2 text-sm font-semibold text-white shadow-md hover:from-purple-700 hover:to-pink-700"
+            >
+              Մաքրել ֆիլտրերը
+            </button>
+          )}
         </div>
       )}
     </>

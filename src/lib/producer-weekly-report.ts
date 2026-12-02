@@ -90,6 +90,63 @@ function shouldSendForPeriod(
   return 'Այս ժամանակահատվածում ցուցադրություն չկա';
 }
 
+/** Եթե 'sending' կարգավիճակը այսքանից երկար է մնացել՝ գործընթացը ընկել է, կարելի է նորից վերցնել */
+const SENDING_STALE_MS = 10 * 60 * 1000;
+
+function isUniqueViolation(error: unknown): boolean {
+  return (
+    typeof error === 'object' &&
+    error !== null &&
+    (error as { code?: string }).code === 'P2002'
+  );
+}
+
+/**
+ * Ատոմար «զբաղեցնում» է (movieId, weekStart) հաշվետվությունը ուղարկելու համար։
+ * Վերադարձնում է false, եթե մեկ ուրիշը արդեն ուղարկում է (կամ արդեն ուղարկված է)։
+ */
+async function claimReportSlot(input: {
+  movieId: number;
+  weekStart: Date;
+  force: boolean;
+  data: {
+    companyId: number | null;
+    weekEnd: Date;
+    recipients: string;
+    screeningsCount: number;
+    ticketsSold: number;
+    revenue: number;
+    royaltyPercent: number;
+    royaltyAmount: number;
+  };
+}): Promise<boolean> {
+  const { movieId, weekStart, force, data } = input;
+
+  try {
+    await prisma.producerWeeklyReport.create({
+      data: { movieId, weekStart, ...data, status: 'sending', error: null },
+    });
+    return true;
+  } catch (error) {
+    if (!isUniqueViolation(error)) throw error;
+  }
+
+  const stale = new Date(Date.now() - SENDING_STALE_MS);
+  const claim = await prisma.producerWeeklyReport.updateMany({
+    where: {
+      movieId,
+      weekStart,
+      OR: [
+        // ուղարկված հաշվետվությունը վերաուղարկվում է միայն force-ով
+        force ? { status: { not: 'sending' } } : { status: 'failed' },
+        { status: 'sending', updatedAt: { lt: stale } },
+      ],
+    },
+    data: { ...data, status: 'sending', error: null },
+  });
+  return claim.count > 0;
+}
+
 export async function sendWeeklyProducerReports(options: {
   movieId?: number;
   period?: WeeklyReportPeriod;
@@ -289,6 +346,41 @@ export async function sendWeeklyProducerReports(options: {
       royaltyAmount,
     };
 
+    const reportData = {
+      companyId,
+      weekEnd: weekEndDate,
+      recipients: JSON.stringify(recipients),
+      screeningsCount: payload.screeningsCount,
+      ticketsSold,
+      revenue,
+      royaltyPercent,
+      royaltyAmount,
+    };
+    const reportKey = {
+      movieId_weekStart: { movieId: movie.id, weekStart: weekStartDate },
+    };
+
+    // Ուղարկելուց ԱՌԱՋ «զբաղեցնում» ենք ժամանակահատվածը, որպեսզի միաժամանակ
+    // մի քանի ադմինի/tab-ի դեպքում նամակը մեկ անգամ գնա (և չլինի P2002)։
+    if (!isTest) {
+      const claimed = await claimReportSlot({
+        movieId: movie.id,
+        weekStart: weekStartDate,
+        data: reportData,
+        force: Boolean(options.force),
+      });
+      if (!claimed) {
+        results.push({
+          movieId: movie.id,
+          movieTitle: movie.title,
+          status: 'skipped',
+          recipients,
+          reason: 'Հաշվետվությունը արդեն ուղարկվում է կամ ուղարկված է',
+        });
+        continue;
+      }
+    }
+
     try {
       await sendMail({
         to: recipients,
@@ -298,34 +390,10 @@ export async function sendWeeklyProducerReports(options: {
       });
 
       if (!isTest) {
-        await prisma.producerWeeklyReport.upsert({
-          where: {
-            movieId_weekStart: { movieId: movie.id, weekStart: weekStartDate },
-          },
-          create: {
-            movieId: movie.id,
-            companyId,
-            weekStart: weekStartDate,
-            weekEnd: weekEndDate,
-            recipients: JSON.stringify(recipients),
-            screeningsCount: payload.screeningsCount,
-            ticketsSold,
-            revenue,
-            royaltyPercent,
-            royaltyAmount,
-            status: 'sent',
-            error: null,
-            sentAt: new Date(),
-          },
-          update: {
-            companyId,
-            weekEnd: weekEndDate,
-            recipients: JSON.stringify(recipients),
-            screeningsCount: payload.screeningsCount,
-            ticketsSold,
-            revenue,
-            royaltyPercent,
-            royaltyAmount,
+        await prisma.producerWeeklyReport.update({
+          where: reportKey,
+          data: {
+            ...reportData,
             status: 'sent',
             error: null,
             sentAt: new Date(),
@@ -343,37 +411,15 @@ export async function sendWeeklyProducerReports(options: {
       const message =
         error instanceof Error ? error.message : 'Չհաջողվեց ուղարկել նամակը';
       if (!isTest) {
-        await prisma.producerWeeklyReport.upsert({
-          where: {
-            movieId_weekStart: { movieId: movie.id, weekStart: weekStartDate },
-          },
-          create: {
-            movieId: movie.id,
-            companyId,
-            weekStart: weekStartDate,
-            weekEnd: weekEndDate,
-            recipients: JSON.stringify(recipients),
-            screeningsCount: payload.screeningsCount,
-            ticketsSold,
-            revenue,
-            royaltyPercent,
-            royaltyAmount,
-            status: 'failed',
-            error: message,
-          },
-          update: {
-            companyId,
-            weekEnd: weekEndDate,
-            recipients: JSON.stringify(recipients),
-            screeningsCount: payload.screeningsCount,
-            ticketsSold,
-            revenue,
-            royaltyPercent,
-            royaltyAmount,
-            status: 'failed',
-            error: message,
-          },
-        });
+        // 'sending' կարգավիճակը պետք է հանվի, այլապես ժամանակահատվածը կմնա կողպված
+        await prisma.producerWeeklyReport
+          .update({
+            where: reportKey,
+            data: { ...reportData, status: 'failed', error: message },
+          })
+          .catch((dbError) =>
+            console.error('[ProducerReport] Failed to store failure:', dbError)
+          );
       }
       results.push({
         movieId: movie.id,

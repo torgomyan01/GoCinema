@@ -926,3 +926,30 @@ model ContentAgentKey {
   @@index([revokedAt])
   @@map("content_agent_keys")
 }
+
+/// Մուտքի/դրամարկղի բաց սպասարկման սեսիա (պահվում է բազայում՝ այլ համակարգիչ/վերագործարկումից հետո)
+model ScannerSession {
+  id             Int       @id @default(autoincrement())
+  status         String    @default("open") @db.VarChar(20) // open, closed
+  /// Կանոնական QR՝ ORDER-123 կամ TICKET-456
+  qrCode         String    @db.VarChar(64)
+  refType        String    @db.VarChar(20) // order | ticket
+  orderId        Int?
+  ticketId       Int?
+  customerName   String?   @db.VarChar(255)
+  customerPhone  String?   @db.VarChar(50)
+  movieTitle     String?   @db.VarChar(255)
+  seatSummary    String?   @db.VarChar(255)
+  openedById     Int?
+  openedByName   String?   @db.VarChar(255)
+  closedAt       DateTime?
+  lastSeenAt     DateTime  @default(now())
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  @@index([status, lastSeenAt])
+  @@index([qrCode, status])
+  @@index([orderId, status])
+  @@index([openedById])
+  @@map("scanner_sessions")
+}

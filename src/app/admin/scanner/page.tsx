@@ -5,7 +5,8 @@ import { authOptions } from '@/lib/auth';
 import { isAdminRole } from '@/lib/roles';
 import { redirect } from 'next/navigation';
 import AdminLayout from '@/components/admin/admin-layout';
-import AdminScannerClient from '@/components/admin/admin-scanner-client';
+import ScannerHomeClient from '@/components/admin/scanner-home-client';
+import { listOpenScannerSessions } from '@/app/actions/scanner-sessions';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
@@ -28,6 +29,8 @@ export default async function AdminScannerPage() {
     redirect('/account');
   }
 
+  const openSessions = await listOpenScannerSessions();
+
   return (
     <AdminLayout
       user={{
@@ -38,7 +41,7 @@ export default async function AdminScannerPage() {
         role: user.role,
       }}
     >
-      <AdminScannerClient
+      <ScannerHomeClient
         user={{
           id: user.id,
           name: user.name || null,
@@ -46,6 +49,7 @@ export default async function AdminScannerPage() {
           phone: user.phone || null,
           role: user.role,
         }}
+        initialSessions={openSessions.success ? openSessions.sessions : []}
       />
     </AdminLayout>
   );

@@ -1,31 +1,26 @@
 'use client';
 
-import { useState, useMemo, useEffect } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
-import {
-  Calendar,
-  Clock,
-  Film,
-  Ticket,
-  ArrowRight,
-  MapPin,
-  X,
-  UserPlus,
-  LogIn,
-} from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { AnimatePresence, motion } from 'framer-motion';
+import { Calendar, ChevronRight, Film, LogIn, UserPlus, X } from 'lucide-react';
 import Link from 'next/link';
-import Image from 'next/image';
 import { useSession } from 'next-auth/react';
 import ScheduleFilter, {
   EMPTY_SCHEDULE_FILTERS,
   applyScheduleFilters,
   countActiveFilters,
+  getSeatsLeft,
   type ScheduleFilters,
 } from './schedule-filter';
+import ScheduleDayStrip, {
+  type ScheduleDayItem,
+} from './schedule-day-strip';
+import ScheduleMovieRow, {
+  type ScheduleMovieGroup,
+} from './schedule-movie-row';
 import { getScreenings } from '@/app/actions/screenings';
 import { SITE_URL } from '@/utils/consts';
-import { formatDateHy, formatTimeHy, formatDateKey } from '@/lib/format';
-import { isOccupiedTicketStatus } from '@/lib/reservation';
+import { formatDateHy, formatDateKey } from '@/lib/format';
 
 interface Screening {
   id: number;
@@ -40,6 +35,7 @@ interface Screening {
     slug?: string | null;
     image?: string | null;
     duration: number;
+    ageRating?: string | null;
   };
   hall?: {
     id: number;
@@ -49,7 +45,47 @@ interface Screening {
   tickets?: Array<{
     id: number;
     status: string;
+    holdUntil?: Date | string | null;
   }>;
+}
+
+function addDaysToKey(key: string, days: number): string {
+  const [y, m, d] = key.split('-').map(Number);
+  const date = new Date(Date.UTC(y, m - 1, d + days));
+  return date.toISOString().slice(0, 10);
+}
+
+function isSessionPast(startTime: Date | string, endTime: Date | string): boolean {
+  const end = new Date(endTime);
+  if (!Number.isNaN(end.getTime()) && end.getTime() <= Date.now()) return true;
+  const start = new Date(startTime);
+  return !Number.isNaN(start.getTime()) && start.getTime() < Date.now();
+}
+
+function ScheduleSkeleton() {
+  return (
+    <div className="space-y-3">
+      {Array.from({ length: 4 }).map((_, i) => (
+        <div
+          key={i}
+          className="animate-pulse rounded-2xl border border-gray-100 bg-white p-4"
+        >
+          <div className="flex gap-4">
+            <div className="h-24 w-16 rounded-lg bg-gray-100 sm:h-28 sm:w-[4.75rem]" />
+            <div className="min-w-0 flex-1 space-y-3 pt-1">
+              <div className="h-5 w-2/3 rounded bg-gray-100" />
+              <div className="h-3 w-20 rounded bg-gray-100" />
+              <div className="flex gap-2">
+                <div className="h-14 w-20 rounded-xl bg-gray-100" />
+                <div className="h-14 w-20 rounded-xl bg-gray-100" />
+                <div className="h-14 w-20 rounded-xl bg-gray-100" />
+              </div>
+            </div>
+          </div>
+        </div>
+      ))}
+    </div>
+  );
 }
 
 export default function SchedulePageClient() {
@@ -59,28 +95,19 @@ export default function SchedulePageClient() {
   );
   const [allScreenings, setAllScreenings] = useState<Screening[]>([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [selectedDayKey, setSelectedDayKey] = useState<string | null>(null);
   const [showLoginModal, setShowLoginModal] = useState(false);
 
-  // Load data from database
   useEffect(() => {
     const loadData = async () => {
       setIsLoading(true);
       try {
-        const screeningsResult = await getScreenings();
-
+        const todayStart = new Date(
+          `${formatDateKey(new Date())}T00:00:00+04:00`
+        );
+        const screeningsResult = await getScreenings(todayStart);
         if (screeningsResult.success && screeningsResult.screenings) {
-          // Get all screenings (including past ones for display)
-          const allScreeningsData: Screening[] = (
-            screeningsResult.screenings as Screening[]
-          ).map((screening) => ({
-            ...screening,
-            // Calculate if sold out based on tickets
-            isSoldOut:
-              (screening.tickets?.filter((t) =>
-                isOccupiedTicketStatus(t.status, (t as { holdUntil?: Date | string | null }).holdUntil)
-              ).length || 0) >= (screening.hall?.capacity || 0),
-          }));
-          setAllScreenings(allScreeningsData);
+          setAllScreenings(screeningsResult.screenings as Screening[]);
         }
       } catch (err) {
         console.error('Error loading schedule data:', err);
@@ -88,407 +115,296 @@ export default function SchedulePageClient() {
         setIsLoading(false);
       }
     };
-
-    loadData();
+    void loadData();
   }, []);
 
-  // Helper function to get date key consistently
-  // Երևանի օրվա բանալի (YYYY-MM-DD)՝ ֆիլտրի հետ նույն տրամաբանությամբ
-  const getDateKeyFromScreening = (screening: Screening): string =>
-    formatDateKey(screening.startTime);
+  const todayKey = formatDateKey(new Date());
 
-  // Filter screenings
   const filteredScreenings = useMemo(
     () => applyScheduleFilters(allScreenings, filters),
     [allScreenings, filters]
   );
 
   const activeFilterCount = countActiveFilters(filters);
-  const hasDateFilter = filters.datePreset !== 'all';
 
-  // Group screenings by date
   const screeningsByDate = useMemo(() => {
     const grouped: Record<string, Screening[]> = {};
-
     filteredScreenings.forEach((screening) => {
-      const dateKey = getDateKeyFromScreening(screening);
-
-      if (!grouped[dateKey]) {
-        grouped[dateKey] = [];
-      }
+      const dateKey = formatDateKey(screening.startTime);
+      if (!grouped[dateKey]) grouped[dateKey] = [];
       grouped[dateKey].push(screening);
     });
-
+    Object.values(grouped).forEach((list) => {
+      list.sort(
+        (a, b) =>
+          new Date(a.startTime).getTime() - new Date(b.startTime).getTime()
+      );
+    });
     return grouped;
   }, [filteredScreenings]);
 
-  // Generate all days with screenings (all days that have screenings)
-  // From already finished days ցույց ենք տալիս միայն վերջին 2 օրը
-  const allDays = useMemo(() => {
-    // Get all unique dates from screenings using the same key format
-    const uniqueDates = new Set<string>();
-    filteredScreenings.forEach((screening) => {
-      const dateKey = getDateKeyFromScreening(screening);
-      uniqueDates.add(dateKey);
+  const days: ScheduleDayItem[] = useMemo(() => {
+    return Object.keys(screeningsByDate)
+      .filter((key) => key >= todayKey)
+      .sort()
+      .map((key) => ({
+        key,
+        date: new Date(`${key}T12:00:00+04:00`),
+        count: screeningsByDate[key]?.length ?? 0,
+      }));
+  }, [screeningsByDate, todayKey]);
+
+  useEffect(() => {
+    if (days.length === 0) {
+      setSelectedDayKey(null);
+      return;
+    }
+    setSelectedDayKey((prev) => {
+      if (prev && days.some((d) => d.key === prev)) return prev;
+      const today = days.find((d) => d.key === todayKey);
+      return today?.key ?? days[0].key;
+    });
+  }, [days, todayKey]);
+
+  const selectedDayScreenings = selectedDayKey
+    ? screeningsByDate[selectedDayKey] || []
+    : [];
+
+  const movieGroups: ScheduleMovieGroup[] = useMemo(() => {
+    const map = new Map<number, ScheduleMovieGroup>();
+    selectedDayScreenings.forEach((screening) => {
+      const movieId = screening.movie?.id ?? screening.movieId;
+      let group = map.get(movieId);
+      if (!group) {
+        group = {
+          movieId,
+          title: screening.movie?.title || 'Անհայտ ֆիլմ',
+          slug: screening.movie?.slug,
+          image: screening.movie?.image,
+          duration: screening.movie?.duration || 0,
+          ageRating: screening.movie?.ageRating,
+          sessions: [],
+        };
+        map.set(movieId, group);
+      }
+      group.sessions.push({
+        id: screening.id,
+        startTime: screening.startTime,
+        basePrice: screening.basePrice,
+        seatsLeft: getSeatsLeft(screening),
+        isPast: isSessionPast(screening.startTime, screening.endTime),
+      });
     });
 
-    // Convert to Date array and sort
-    const datesArray = Array.from(uniqueDates)
-      .sort()
-      // Երևանի կեսօր՝ ժամային գոտու շեղումներից խուսափելու համար
-      .map((dateStr) => new Date(`${dateStr}T12:00:00+04:00`));
+    return Array.from(map.values()).sort((a, b) => {
+      const aTime = new Date(a.sessions[0]?.startTime || 0).getTime();
+      const bTime = new Date(b.sessions[0]?.startTime || 0).getTime();
+      return aTime - bTime;
+    });
+  }, [selectedDayScreenings]);
 
-    // Split into past and current/future days
-    const pastDays = datesArray.filter((d) => isPast(d));
-    const currentAndFutureDays = datesArray.filter((d) => !isPast(d));
+  const nextDayWithScreenings = useMemo(() => {
+    if (!selectedDayKey) return null;
+    return days.find((d) => d.key > selectedDayKey) ?? null;
+  }, [days, selectedDayKey]);
 
-    // Ամսաթվի ֆիլտրի դեպքում ցույց ենք տալիս բոլոր համապատասխան օրերը,
-    // հակառակ դեպքում՝ ավարտվածներից միայն վերջին 2-ը
-    const visiblePastDays = hasDateFilter
-      ? pastDays
-      : pastDays.length > 2
-        ? pastDays.slice(pastDays.length - 2)
-        : pastDays;
-
-    return [...visiblePastDays, ...currentAndFutureDays];
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [filteredScreenings, hasDateFilter]);
-
-  const formatDate = (date: Date | string) =>
-    formatDateHy(date, { weekday: true });
-
-  const formatTime = (date: Date | string) => formatTimeHy(date);
-
-  const getAvailableSeats = (screening: Screening) => {
-    const capacity = screening.hall?.capacity || 80;
-    const bookedTickets =
-      screening.tickets?.filter((t) =>
-        isOccupiedTicketStatus(t.status, (t as { holdUntil?: Date | string | null }).holdUntil)
-      )
-        .length || 0;
-    return capacity - bookedTickets;
-  };
-
-  // Բոլոր համեմատությունները՝ Երևանի օրացույցով
-  function isToday(date: Date | string) {
-    return formatDateKey(date) === formatDateKey(new Date());
-  }
-
-  function isPast(date: Date) {
-    return formatDateKey(date) < formatDateKey(new Date());
-  }
-
-  function getDateKey(date: Date) {
-    return formatDateKey(date);
-  }
-
-  const handleBookingClick = (e: React.MouseEvent, screeningId: number) => {
+  const handleBookingClick = (e: React.MouseEvent) => {
     if (status !== 'authenticated' || !session) {
       e.preventDefault();
       setShowLoginModal(true);
     }
   };
 
+  const selectedDayLabel = selectedDayKey
+    ? selectedDayKey === todayKey
+      ? 'Այսօր'
+      : selectedDayKey === addDaysToKey(todayKey, 1)
+        ? 'Վաղը'
+        : formatDateHy(`${selectedDayKey}T12:00:00+04:00`, { weekday: true })
+    : '';
+
   return (
-    <div className="min-h-screen bg-gradient-to-b from-slate-50 to-white pt-24 pb-20">
+    <div className="min-h-screen bg-gradient-to-b from-slate-50 to-white pb-20 pt-24">
       <div className="container mx-auto px-4">
-        {/* Header */}
         <motion.div
-          initial={{ opacity: 0, y: 30 }}
+          initial={{ opacity: 0, y: 20 }}
           animate={{ opacity: 1, y: 0 }}
-          className="text-center mb-8"
+          className="mb-6 text-center sm:mb-8"
         >
-          <div className="flex items-center justify-center gap-3 mb-4">
-            <div className="p-3 bg-gradient-to-br from-purple-500 to-pink-500 rounded-xl shadow-lg">
-              <Calendar className="w-8 h-8 text-white" />
-            </div>
-            <h1 className="text-4xl md:text-5xl font-bold text-gray-900">
-              Ժամանակացույց
-            </h1>
+          <div className="mb-3 inline-flex items-center gap-2">
+            <span className="h-px w-8 bg-gradient-to-r from-transparent to-red-600" />
+            <span className="text-xs font-bold uppercase tracking-[0.16em] text-red-600 sm:text-sm">
+              Սեանսներ
+            </span>
+            <span className="h-px w-8 bg-gradient-to-l from-transparent to-red-600" />
           </div>
-          <p className="text-xl text-gray-600 max-w-2xl mx-auto">
-            Ընտրեք օրը և ցուցադրությունը
+          <h1 className="text-3xl font-black tracking-tight text-gray-900 sm:text-4xl md:text-5xl">
+            Ժամանակացույց
+          </h1>
+          <p className="mx-auto mt-2 max-w-xl text-base text-gray-500 sm:text-lg">
+            Ընտրեք օրը, ֆիլմը և հարմար ժամը
           </p>
         </motion.div>
 
-        {/* Filter */}
-        <ScheduleFilter
-          screenings={allScreenings}
-          filters={filters}
-          onChange={setFilters}
-        />
+        <div className="mx-auto max-w-3xl space-y-4">
+          {!isLoading && (
+            <ScheduleDayStrip
+              days={days}
+              selectedKey={selectedDayKey}
+              onSelect={setSelectedDayKey}
+            />
+          )}
 
-        {/* Schedule Days List */}
-        {isLoading ? (
-          <div className="text-center py-20">
-            <div className="inline-block animate-spin rounded-full h-12 w-12 border-b-2 border-purple-600"></div>
-            <p className="mt-4 text-gray-600">Բեռնվում է...</p>
-          </div>
-        ) : allDays.length === 0 ? (
-          <div className="text-center py-20">
-            <Film className="w-16 h-16 text-gray-400 mx-auto mb-4" />
-            <p className="text-xl text-gray-600 mb-2">
-              Ցուցադրություններ չեն գտնվել
-            </p>
-            <p className="text-gray-500">
-              {activeFilterCount > 0
-                ? 'Փորձեք փոխել ֆիլտրի պարամետրերը'
-                : 'Այս պահին ցուցադրություններ չկան'}
-            </p>
-            {activeFilterCount > 0 && (
-              <button
-                type="button"
-                onClick={() => setFilters(EMPTY_SCHEDULE_FILTERS)}
-                className="mt-4 rounded-lg bg-gradient-to-r from-purple-600 to-pink-600 px-5 py-2 text-sm font-semibold text-white shadow-md hover:from-purple-700 hover:to-pink-700"
-              >
-                Մաքրել ֆիլտրերը
-              </button>
-            )}
-          </div>
-        ) : (
-          <div className="grid grid-cols-2 lg:grid-cols-3 gap-2.5 sm:gap-4 md:gap-6 mb-8 items-start">
-            {allDays.map((day, dayIndex) => {
-              const dateKey = getDateKey(day);
-              const dayScreenings = screeningsByDate[dateKey] || [];
-              const isTodayDate = isToday(day);
-              const isPastDate = isPast(day);
+          <ScheduleFilter
+            screenings={allScreenings}
+            filters={filters}
+            onChange={setFilters}
+          />
 
-              return (
-                <motion.div
-                  key={dateKey}
-                  initial={{ opacity: 0, y: 20 }}
-                  whileInView={{ opacity: 1, y: 0 }}
-                  viewport={{ once: true }}
-                  transition={{ duration: 0.4, delay: dayIndex * 0.05 }}
-                  className={`group min-w-0 bg-white rounded-xl sm:rounded-2xl shadow-lg border overflow-hidden transition-all duration-300 ${
-                    isTodayDate
-                      ? 'border-purple-500/80 shadow-purple-200'
-                      : isPastDate
-                        ? 'border-gray-200 opacity-80'
-                        : 'border-gray-200 hover:border-purple-300 hover:-translate-y-1'
-                  }`}
+          {isLoading ? (
+            <ScheduleSkeleton />
+          ) : days.length === 0 ? (
+            <div className="rounded-2xl border border-gray-200 bg-white px-4 py-16 text-center">
+              <Film className="mx-auto mb-3 h-12 w-12 text-gray-300" />
+              <p className="text-lg font-semibold text-gray-800">
+                Ցուցադրություններ չեն գտնվել
+              </p>
+              <p className="mt-1 text-sm text-gray-500">
+                {activeFilterCount > 0
+                  ? 'Փորձեք փոխել ֆիլտրերը'
+                  : 'Այս պահին առաջիկա սեանսներ չկան'}
+              </p>
+              {activeFilterCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setFilters(EMPTY_SCHEDULE_FILTERS)}
+                  className="mt-4 rounded-xl bg-red-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-red-700"
                 >
-                  {/* Day Header */}
-                  <div
-                    className={`p-2.5 sm:p-5 md:p-6 ${
-                      isTodayDate
-                        ? 'bg-gradient-to-r from-purple-600 to-pink-600 text-white'
-                        : 'bg-gradient-to-r from-slate-50 to-slate-100 border-b border-gray-200'
-                    }`}
-                  >
-                    <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-                      <div className="flex min-w-0 items-start gap-2 sm:gap-3">
-                        <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-white/10 ring-1 ring-white/40 sm:h-10 sm:w-10 sm:rounded-xl">
-                          <span className="text-base font-semibold sm:text-xl">
-                            {day.getDate()}
-                          </span>
-                        </div>
-                        <div className="min-w-0">
-                          <div className="text-[11px] font-semibold uppercase leading-tight tracking-wide opacity-90 sm:text-sm">
-                            {isTodayDate ? 'Այսօր' : formatDate(day)}
-                          </div>
-                          {!isPastDate && !isTodayDate && (
-                            <div className="mt-1 hidden text-xs opacity-80 sm:block">
-                              Առկա ցուցադրություններ
-                            </div>
-                          )}
-                          {isPastDate && (
-                            <div className="mt-1 inline-flex items-center gap-1 rounded-full bg-black/10 px-1.5 py-0.5 text-[10px] sm:px-2 sm:text-xs">
-                              <span>Ավարտված օր</span>
-                            </div>
-                          )}
-                        </div>
-                      </div>
-                      {dayScreenings.length > 0 && (
-                        <div
-                          className={`text-sm font-semibold ${
-                            isTodayDate
-                              ? 'text-white opacity-90'
-                              : 'text-purple-700'
-                          }`}
-                        >
-                          <div className="inline-flex items-center gap-1 rounded-full bg-white/10 px-2 py-0.5 text-[11px] sm:px-3 sm:py-1 md:bg-white/20 md:text-sm">
-                            <Film className="h-3 w-3" />
-                            <span>{dayScreenings.length} ցուցադրություն</span>
-                          </div>
-                        </div>
-                      )}
-                    </div>
+                  Մաքրել ֆիլտրերը
+                </button>
+              )}
+            </div>
+          ) : (
+            <>
+              <div className="flex items-center justify-between gap-3 px-0.5">
+                <div className="min-w-0">
+                  <h2 className="truncate text-lg font-bold text-gray-900">
+                    {selectedDayLabel}
+                  </h2>
+                  <p className="text-sm text-gray-500">
+                    {movieGroups.length} ֆիլմ · {selectedDayScreenings.length}{' '}
+                    սեանս
+                  </p>
+                </div>
+                <Calendar className="h-5 w-5 shrink-0 text-gray-300" />
+              </div>
+
+              {movieGroups.length === 0 ? (
+                <div className="rounded-2xl border border-gray-200 bg-white px-4 py-14 text-center">
+                  <Film className="mx-auto mb-3 h-10 w-10 text-gray-300" />
+                  <p className="font-semibold text-gray-800">
+                    Այս օրվա ցուցադրություններ չկան
+                  </p>
+                  <p className="mt-1 text-sm text-gray-500">
+                    {activeFilterCount > 0
+                      ? 'Փոխեք ֆիլտրերը կամ ընտրեք այլ օր'
+                      : 'Ընտրեք հաջորդ օրը'}
+                  </p>
+                  <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+                    {activeFilterCount > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setFilters(EMPTY_SCHEDULE_FILTERS)}
+                        className="rounded-xl border border-gray-200 px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50"
+                      >
+                        Մաքրել ֆիլտրերը
+                      </button>
+                    )}
+                    {nextDayWithScreenings && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setSelectedDayKey(nextDayWithScreenings.key)
+                        }
+                        className="inline-flex items-center gap-1 rounded-xl bg-red-600 px-4 py-2 text-sm font-semibold text-white hover:bg-red-700"
+                      >
+                        Հաջորդ օրը
+                        <ChevronRight className="h-4 w-4" />
+                      </button>
+                    )}
                   </div>
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  {movieGroups.map((group) => (
+                    <ScheduleMovieRow
+                      key={group.movieId}
+                      group={group}
+                      onBook={handleBookingClick}
+                    />
+                  ))}
+                </div>
+              )}
+            </>
+          )}
+        </div>
 
-                  {/* Screenings List */}
-                  {dayScreenings.length === 0 ? (
-                    <div className="text-center py-8 sm:py-12 text-gray-400">
-                      <Film className="w-8 h-8 sm:w-12 sm:h-12 mx-auto mb-2 sm:mb-3 opacity-30" />
-                      <p className="text-xs sm:text-sm">Ցուցադրություններ չկան</p>
-                    </div>
-                  ) : (
-                    <div className="p-2.5 sm:p-6 max-h-[600px] overflow-y-auto">
-                      <div className="space-y-2 sm:space-y-3">
-                        {dayScreenings.map((screening) => {
-                          const availableSeats = getAvailableSeats(screening);
-                          const movieUrl = SITE_URL.MOVIE_DETAIL(
-                            screening.movie?.slug ||
-                              screening.movie?.id ||
-                              screening.movieId
-                          );
-                          const bookingUrl = SITE_URL.BOOKING(screening.id);
-
-                          return (
-                            <motion.div
-                              key={screening.id}
-                              initial={{ opacity: 0, scale: 0.95 }}
-                              animate={{ opacity: 1, scale: 1 }}
-                              className="bg-gray-50 rounded-lg p-2 sm:p-4 hover:bg-purple-50 transition-colors border border-gray-100 hover:border-purple-200"
-                            >
-                              {/* Movie Image */}
-                              {screening.movie?.image && (
-                                <div className="relative w-full h-[120px] sm:h-[200px] mb-2 sm:mb-3 rounded overflow-hidden">
-                                  <Image
-                                    src={screening.movie.image}
-                                    alt={screening.movie.title}
-                                    fill
-                                    className="object-cover"
-                                  />
-                                </div>
-                              )}
-
-                              {/* Movie Title */}
-                              <Link href={movieUrl}>
-                                <h4 className="font-semibold text-[13px] leading-snug sm:text-base text-gray-900 mb-1.5 sm:mb-2 hover:text-purple-600 transition-colors line-clamp-2">
-                                  {screening.movie?.title || 'Անհայտ ֆիլմ'}
-                                </h4>
-                              </Link>
-
-                              {/* Time */}
-                              <div className="flex items-center gap-1.5 sm:gap-2 text-xs sm:text-sm text-gray-600 mb-1.5 sm:mb-2">
-                                <Clock className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0 text-purple-600" />
-                                <span className="font-medium">
-                                  {formatTime(screening.startTime)}
-                                </span>
-                              </div>
-
-                              {/* Hall */}
-                              {screening.hall && (
-                                <div className="flex items-center gap-1.5 sm:gap-2 text-xs sm:text-sm text-gray-500 mb-1.5 sm:mb-2">
-                                  <MapPin className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0 text-purple-600" />
-                                  <span className="truncate">
-                                    {screening.hall.name}
-                                  </span>
-                                </div>
-                              )}
-
-                              {/* Available Seats */}
-                              <div className="flex items-center gap-1.5 sm:gap-2 text-xs sm:text-sm mb-2 sm:mb-3">
-                                <Ticket className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0 text-green-600" />
-                                <span className="text-gray-600">
-                                  <span className="font-semibold text-green-600">
-                                    {availableSeats}
-                                  </span>{' '}
-                                  ազատ
-                                  <span className="hidden sm:inline">
-                                    {' '}
-                                    նստատեղ
-                                  </span>
-                                </span>
-                              </div>
-
-                              {/* Price */}
-                              <div className="text-sm sm:text-lg font-bold text-purple-600 mb-2 sm:mb-3">
-                                {screening.basePrice.toLocaleString('hy-AM')} ֏
-                              </div>
-
-                              {/* Book Button */}
-                              {!isPastDate && (
-                                <Link
-                                  href={bookingUrl}
-                                  onClick={(e) =>
-                                    handleBookingClick(e, screening.id)
-                                  }
-                                >
-                                  <button
-                                    disabled={availableSeats === 0}
-                                    className="w-full px-2 py-1.5 sm:px-4 sm:py-2 bg-gradient-to-r from-purple-600 to-pink-600 text-white rounded-lg font-semibold hover:from-purple-700 hover:to-pink-700 transition-all disabled:opacity-50 disabled:cursor-not-allowed text-xs sm:text-sm"
-                                  >
-                                    {availableSeats === 0
-                                      ? 'Վաճառված'
-                                      : 'Ամրագրել տոմս'}
-                                  </button>
-                                </Link>
-                              )}
-                            </motion.div>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  )}
-                </motion.div>
-              );
-            })}
-          </div>
-        )}
-
-        {/* Login Required Modal */}
         <AnimatePresence>
           {showLoginModal && (
             <>
-              {/* Backdrop */}
               <motion.div
                 initial={{ opacity: 0 }}
                 animate={{ opacity: 1 }}
                 exit={{ opacity: 0 }}
                 onClick={() => setShowLoginModal(false)}
-                className="fixed inset-0 bg-black/50 z-50"
+                className="fixed inset-0 z-50 bg-black/50"
               />
-              {/* Modal */}
               <motion.div
-                initial={{ opacity: 0, scale: 0.9, y: 20 }}
+                initial={{ opacity: 0, scale: 0.95, y: 16 }}
                 animate={{ opacity: 1, scale: 1, y: 0 }}
-                exit={{ opacity: 0, scale: 0.9, y: 20 }}
+                exit={{ opacity: 0, scale: 0.95, y: 16 }}
                 className="fixed inset-0 z-50 flex items-center justify-center p-4"
                 onClick={() => setShowLoginModal(false)}
               >
                 <div
-                  className="bg-white rounded-xl shadow-2xl max-w-md w-full p-6"
+                  className="w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl"
                   onClick={(e) => e.stopPropagation()}
                 >
-                  <div className="flex items-center justify-between mb-4">
+                  <div className="mb-4 flex items-center justify-between">
                     <div className="flex items-center gap-3">
-                      <div className="p-2 bg-purple-100 rounded-lg">
-                        <Film className="w-6 h-6 text-purple-600" />
+                      <div className="rounded-lg bg-red-100 p-2">
+                        <Film className="h-5 w-5 text-red-600" />
                       </div>
                       <h3 className="text-xl font-bold text-gray-900">
                         Գրանցում պահանջվում է
                       </h3>
                     </div>
                     <button
+                      type="button"
                       onClick={() => setShowLoginModal(false)}
-                      className="text-gray-400 hover:text-gray-600 transition-colors"
+                      className="rounded-lg p-1 text-gray-400 hover:bg-gray-100 hover:text-gray-600"
                     >
-                      <X className="w-6 h-6" />
+                      <X className="h-5 w-5" />
                     </button>
                   </div>
-
-                  <p className="text-gray-600 mb-6">
-                    Տոմս ամրագրելու համար դուք պետք է գրանցված լինեք: Խնդրում
-                    ենք մուտք գործել կամ ստեղծել նոր հաշիվ:
+                  <p className="mb-6 text-gray-600">
+                    Տոմս ամրագրելու համար մուտք գործեք կամ ստեղծեք հաշիվ։
                   </p>
-
-                  <div className="flex flex-col sm:flex-row gap-3">
+                  <div className="flex flex-col gap-3 sm:flex-row">
                     <Link
                       href={SITE_URL.REGISTER}
                       onClick={() => setShowLoginModal(false)}
-                      className="flex-1 flex items-center justify-center gap-2 px-6 py-3 bg-gradient-to-r from-purple-600 to-pink-600 text-white rounded-lg font-semibold hover:from-purple-700 hover:to-pink-700 transition-all shadow-md hover:shadow-lg"
+                      className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-red-600 px-5 py-3 font-semibold text-white hover:bg-red-700"
                     >
-                      <UserPlus className="w-5 h-5" />
+                      <UserPlus className="h-5 w-5" />
                       Գրանցվել
                     </Link>
                     <Link
                       href={SITE_URL.LOGIN}
                       onClick={() => setShowLoginModal(false)}
-                      className="flex-1 flex items-center justify-center gap-2 px-6 py-3 bg-white border-2 border-purple-600 text-purple-600 rounded-lg font-semibold hover:bg-purple-50 transition-all"
+                      className="flex flex-1 items-center justify-center gap-2 rounded-xl border-2 border-red-600 px-5 py-3 font-semibold text-red-600 hover:bg-red-50"
                     >
-                      <LogIn className="w-5 h-5" />
+                      <LogIn className="h-5 w-5" />
                       Մուտք գործել
                     </Link>
                   </div>

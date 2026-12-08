@@ -30,6 +30,9 @@ interface TicketsEntryFullscreenProps {
   onEntryChange: (ticketId: number, checked: boolean) => Promise<boolean> | boolean;
   /** Պատվերի բոլոր ապրանքների սկան՝ մեկ տեղում */
   onScanOrderProducts?: () => void;
+  /** Բոլոր վճարված տոմսերը նշել որպես անցկացված */
+  onMarkAllAsUsed?: () => void;
+  isMarkingAll?: boolean;
 }
 
 export default function TicketsEntryFullscreen({
@@ -41,6 +44,8 @@ export default function TicketsEntryFullscreen({
   getSeatTypeLabel,
   onEntryChange,
   onScanOrderProducts,
+  onMarkAllAsUsed,
+  isMarkingAll = false,
 }: TicketsEntryFullscreenProps) {
   const [mounted, setMounted] = useState(false);
   const [pendingIds, setPendingIds] = useState<Set<number>>(new Set());
@@ -94,6 +99,7 @@ export default function TicketsEntryFullscreen({
   if (!mounted || !open) return null;
 
   const usedCount = tickets.filter((t) => t.status === 'used').length;
+  const paidCount = tickets.filter((t) => t.status === 'paid').length;
   const movieTitle =
     tickets[0]?.screening?.movie?.title || 'Տոմսեր';
   const hallName = tickets[0]?.screening?.hall?.name;
@@ -135,14 +141,38 @@ export default function TicketsEntryFullscreen({
             </span>
           </div>
         </div>
-        <button
-          type="button"
-          onClick={onClose}
-          className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-gray-100 text-gray-700 hover:bg-gray-200"
-          aria-label="Փակել"
-        >
-          <X className="h-6 w-6" />
-        </button>
+        <div className="flex shrink-0 items-center gap-2">
+          {paidCount > 0 && onMarkAllAsUsed && (
+            <button
+              type="button"
+              disabled={isMarkingAll || needsOrderQr}
+              onClick={onMarkAllAsUsed}
+              className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-green-600 to-emerald-600 px-3 py-2 text-sm font-semibold text-white shadow-sm transition hover:from-green-700 hover:to-emerald-700 disabled:cursor-not-allowed disabled:opacity-50 sm:px-4"
+              title={
+                needsOrderQr
+                  ? 'Նախ սկանավորեք ապրանքների QR-ները'
+                  : `Նշել բոլոր ${paidCount} վճարված տոմսը որպես անցկացված`
+              }
+            >
+              {isMarkingAll ? (
+                <div className="h-4 w-4 animate-spin rounded-full border-2 border-white border-t-transparent" />
+              ) : (
+                <Check className="h-4 w-4" />
+              )}
+              <span className="hidden sm:inline">Բոլորը անցկացված</span>
+              <span className="sm:hidden">Բոլորը</span>
+              {paidCount > 1 ? ` (${paidCount})` : ''}
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={onClose}
+            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-gray-100 text-gray-700 hover:bg-gray-200"
+            aria-label="Փակել"
+          >
+            <X className="h-6 w-6" />
+          </button>
+        </div>
       </div>
 
       <div className="flex-1 overflow-y-auto p-3 sm:p-5">

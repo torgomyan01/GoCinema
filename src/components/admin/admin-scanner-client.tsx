@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useEffect, useMemo, useRef } from 'react';
+import { useRouter } from 'next/navigation';
 import {
   QrCode,
   CheckCircle,
@@ -22,25 +23,27 @@ import {
   Plus,
   Maximize2,
   ArrowRight,
-  Info,
   ScanLine,
   Trash2,
   ChevronDown,
+  ArrowLeft,
+  Gift,
 } from 'lucide-react';
-import { Search, Banknote } from 'lucide-react';
-import QRScanner from './qr-scanner';
+import { Banknote } from 'lucide-react';
 import TicketCard from './ticket-card';
 import TicketsEntryFullscreen from './tickets-entry-fullscreen';
 import ProductScanSaleModal from './product-scan-sale-modal';
 import TicketPreOrderScanModal from './ticket-preorder-scan-modal';
 import PaymentPanel, { type PaymentMethod } from './box-office-payment-panel';
+import ScannerCustomerBonus from './scanner-customer-bonus';
+import { formatPoints, TIER_LABELS_HY } from '@/lib/bonus-labels';
 import { getBoxOfficeProducts } from '@/app/actions/box-office';
+import { closeScannerSession } from '@/app/actions/scanner-sessions';
 import {
   getOrderOrTicketByQR,
   markTicketAsUsed,
   unmarkTicketAsUsed,
   markAllTicketsInOrderAsUsed,
-  findReservations,
   payReservationAtCounter,
   addTicketProducts,
   lookupPreOrderProductQrForTicket,
@@ -109,31 +112,6 @@ async function fireScannerFiscal(
   });
 }
 
-interface ReservationSearchTicket {
-  id: number;
-  status: string;
-  seatLabel: string;
-  movieTitle: string | null;
-  startTime: string | Date | null;
-}
-
-interface ReservationSearchResult {
-  orderId: number;
-  qrCode: string;
-  userName: string | null;
-  userPhone: string | null;
-  isBlocked: boolean;
-  movieTitle: string | null;
-  startTime: string | Date | null;
-  seatCount: number;
-  reservedCount: number;
-  paidCount: number;
-  usedCount: number;
-  totalAmount: number;
-  status: string;
-  tickets: ReservationSearchTicket[];
-}
-
 interface AdminScannerClientProps {
   user: {
     id: string;
@@ -141,6 +119,14 @@ interface AdminScannerClientProps {
     email?: string | null;
     phone?: string | null;
     role: string;
+  };
+  session: {
+    id: number;
+    qrCode: string;
+    status: string;
+    customerName?: string | null;
+    customerPhone?: string | null;
+    movieTitle?: string | null;
   };
 }
 
@@ -150,29 +136,38 @@ interface ScannerWindow {
   isLoading: boolean;
   error: string | null;
   isMarking: boolean;
-  qrCode?: string; // Store the QR code for duplicate detection
-  checkedTickets?: Set<string>; // Track which tickets are checked (attended)
-  // Map QR code to checked tickets for persistence across page refreshes
-  qrCheckedTickets?: Record<string, string[]>; // QR code -> ticket IDs array
+  qrCode?: string;
+  checkedTickets?: Set<string>;
+  qrCheckedTickets?: Record<string, string[]>;
 }
 
-const STORAGE_KEY = 'admin_scanner_windows';
-
-export default function AdminScannerClient({ user }: AdminScannerClientProps) {
-  const [windows, setWindows] = useState<ScannerWindow[]>([]);
-  const [activeWindowId, setActiveWindowId] = useState<string | null>(null);
-
-  // Ամրագրումների որոնում (հեռախոս / պատվերի համար)
-  const [searchQuery, setSearchQuery] = useState('');
-  const [isSearching, setIsSearching] = useState(false);
-  const [searchResults, setSearchResults] = useState<ReservationSearchResult[]>(
-    []
+export default function AdminScannerClient({
+  user,
+  session,
+}: AdminScannerClientProps) {
+  const router = useRouter();
+  const sessionWindowId = `session-${session.id}`;
+  const [windows, setWindows] = useState<ScannerWindow[]>([
+    {
+      id: sessionWindowId,
+      scannedData: null,
+      isLoading: true,
+      error: null,
+      isMarking: false,
+      qrCode: session.qrCode,
+      checkedTickets: new Set(),
+      qrCheckedTickets: {},
+    },
+  ]);
+  const [activeWindowId, setActiveWindowId] = useState<string | null>(
+    sessionWindowId
   );
-  const [searchError, setSearchError] = useState<string | null>(null);
+  const [isClosingSession, setIsClosingSession] = useState(false);
 
   // Դրամարկղ-վճարման վիճակ (ակտիվ պատուհանի համար)
   const [payMethod, setPayMethod] = useState<PaymentMethod>('cash');
   const [payCash, setPayCash] = useState<number | ''>('');
+  const [payBonusPoints, setPayBonusPoints] = useState(0);
   const [isPaying, setIsPaying] = useState(false);
   const [payError, setPayError] = useState<string | null>(null);
 
@@ -218,72 +213,26 @@ export default function AdminScannerClient({ user }: AdminScannerClientProps) {
   const [cancellingTicketId, setCancellingTicketId] = useState<number | null>(
     null
   );
-  const [detailsExpanded, setDetailsExpanded] = useState(false);
+  const [customerInfoOpen, setCustomerInfoOpen] = useState(false);
   const resultPanelRef = useRef<HTMLDivElement>(null);
-
-  // Load windows from localStorage on mount
-  useEffect(() => {
-    const savedWindows = localStorage.getItem(STORAGE_KEY);
-    if (savedWindows) {
-      try {
-        const parsed = JSON.parse(savedWindows);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          // Convert checkedTickets arrays back to Sets
-          const restoredWindows = parsed.map((w: any) => ({
-            ...w,
-            checkedTickets: w.checkedTickets
-              ? new Set(w.checkedTickets)
-              : new Set(),
-            // Restore qrCheckedTickets object (already in correct format)
-            qrCheckedTickets: w.qrCheckedTickets || {},
-          }));
-          setWindows(restoredWindows);
-          setActiveWindowId(restoredWindows[0].id);
-          return;
-        }
-      } catch (e) {
-        console.error('Error loading scanner windows:', e);
-      }
-    }
-    // Create initial window if none exist
-    const initialWindow: ScannerWindow = {
-      id: `window-${Date.now()}`,
-      scannedData: null,
-      isLoading: false,
-      error: null,
-      isMarking: false,
-      checkedTickets: new Set(),
-    };
-    setWindows([initialWindow]);
-    setActiveWindowId(initialWindow.id);
-  }, []);
-
-  // Save windows to localStorage whenever they change
-  useEffect(() => {
-    if (windows.length > 0) {
-      // Convert Sets to arrays for JSON serialization
-      const serializableWindows = windows.map((w) => ({
-        ...w,
-        checkedTickets: w.checkedTickets ? Array.from(w.checkedTickets) : [],
-        // qrCheckedTickets is already serializable (Record<string, string[]>)
-        qrCheckedTickets: w.qrCheckedTickets || {},
-      }));
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(serializableWindows));
-    }
-  }, [windows]);
+  const bootstrappedQrRef = useRef<string | null>(null);
 
   // Ակտիվ պատուհանը փոխվելիս զրոյացնում ենք վճարման դաշտերը
   useEffect(() => {
     setPayMethod('cash');
     setPayCash('');
+    setPayBonusPoints(0);
     setPayError(null);
-    setDetailsExpanded(false);
+    setCustomerInfoOpen(false);
   }, [activeWindowId]);
 
-  // Նոր սկանից հետո մանրամասները նորից փակել
+  // Նոր սկանից հետո վճարման դաշտերը զրոյացնել
   const activeQrCode = windows.find((w) => w.id === activeWindowId)?.qrCode;
   useEffect(() => {
-    setDetailsExpanded(false);
+    setPayBonusPoints(0);
+    setPayCash('');
+    setPayError(null);
+    setCustomerInfoOpen(false);
   }, [activeQrCode]);
 
   useEffect(() => {
@@ -304,39 +253,42 @@ export default function AdminScannerClient({ user }: AdminScannerClientProps) {
     })();
   }, []);
 
-  const handleSearch = async () => {
-    const q = searchQuery.trim();
-    if (!q) return;
-    setIsSearching(true);
-    setSearchError(null);
-    setSearchResults([]);
+  // Սեսիայի QR-ով բեռնում (մեկ անգամ՝ մեկնարկին)
+  useEffect(() => {
+    if (!session.qrCode) return;
+    if (bootstrappedQrRef.current === session.qrCode) return;
+    bootstrappedQrRef.current = session.qrCode;
+    void handleScanSuccess(sessionWindowId, session.qrCode);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [session.id, session.qrCode, sessionWindowId]);
+
+  const goBackToScanner = () => {
+    router.push('/admin/scanner');
+  };
+
+  const handleCloseSession = async () => {
+    if (
+      !window.confirm(
+        'Փակե՞լ այս սպասարկման պատուհանը։ Հետագայում նորից պետք կլինի սկանավորել։'
+      )
+    ) {
+      return;
+    }
+    setIsClosingSession(true);
     try {
-      const result = await findReservations(q);
-      if (result.success) {
-        setSearchResults(result.results as ReservationSearchResult[]);
-        if (result.results.length === 0) {
-          setSearchError('Պատվերներ չեն գտնվել');
-        }
-      } else {
-        setSearchError(result.error || 'Որոնելիս սխալ է տեղի ունեցել');
-      }
+      await closeScannerSession(session.id);
+      router.push('/admin/scanner');
     } catch (err) {
-      console.error('Error searching reservations:', err);
-      setSearchError('Որոնելիս սխալ է տեղի ունեցել');
-    } finally {
-      setIsSearching(false);
+      console.error(err);
+      setIsClosingSession(false);
     }
   };
 
-  const handleSelectResult = (result: ReservationSearchResult) => {
-    if (!activeWindowId) return;
-    setSearchResults([]);
-    setSearchQuery('');
-    setSearchError(null);
-    handleScanSuccess(activeWindowId, result.qrCode);
-  };
-
-  const handlePayReservation = async (windowId: string, total: number) => {
+  const handlePayReservation = async (
+    windowId: string,
+    payableTotal: number,
+    bonusPointsToUse: number
+  ) => {
     const win = windows.find((w) => w.id === windowId);
     if (!win || !win.scannedData) return;
     const orderId =
@@ -350,8 +302,10 @@ export default function AdminScannerClient({ user }: AdminScannerClientProps) {
 
     if (payMethod === 'cash') {
       const received = payCash === '' ? NaN : Number(payCash);
-      if (!Number.isFinite(received) || received < total) {
-        setPayError('Ստացված կանխիկ գումարը չի կարող պակաս լինել ընդհանուրից');
+      if (!Number.isFinite(received) || received < payableTotal) {
+        setPayError(
+          'Ստացված կանխիկ գումարը չի կարող պակաս լինել վճարվող գումարից'
+        );
         return;
       }
     }
@@ -363,9 +317,11 @@ export default function AdminScannerClient({ user }: AdminScannerClientProps) {
         orderId,
         method: payMethod,
         amountPaid: payMethod === 'cash' ? Number(payCash) : undefined,
+        bonusPointsToUse,
       });
       if (result.success) {
         setPayCash('');
+        setPayBonusPoints(0);
         setPayMethod('cash');
         const fiscalNotice = await fireScannerFiscal(
           (result as { fiscal?: ScannerFiscalData | null }).fiscal
@@ -389,101 +345,13 @@ export default function AdminScannerClient({ user }: AdminScannerClientProps) {
     }
   };
 
-  const createNewWindow = () => {
-    const newWindow: ScannerWindow = {
-      id: `window-${Date.now()}`,
-      scannedData: null,
-      isLoading: false,
-      error: null,
-      isMarking: false,
-      checkedTickets: new Set(),
-    };
-    setWindows([...windows, newWindow]);
-    setActiveWindowId(newWindow.id);
-  };
-
-  const closeWindow = (windowIdToClose: string) => {
-    // Get current state to show confirmation
-    const windowToClose = windows.find((w) => w.id === windowIdToClose);
-    if (!windowToClose) return;
-
-    const windowIndex = windows.findIndex((w) => w.id === windowIdToClose);
-    const confirmMessage = `Դուք ցանկանու՞մ եք փակել "Պատուհան ${windowIndex + 1}"-ը${
-      windowToClose.scannedData ? ' (կան սկանավորված տվյալներ)' : ''
-    }?`;
-
-    if (!window.confirm(confirmMessage)) {
-      return;
-    }
-
-    // Use functional update to ensure we're working with the latest state
-    setWindows((prevWindows) => {
-      // Filter out ONLY the window we want to close
-      const filteredWindows = prevWindows.filter(
-        (w) => w.id !== windowIdToClose
-      );
-
-      if (filteredWindows.length === 0) {
-        // If closing last window, create a new one
-        const initialWindow: ScannerWindow = {
-          id: `window-${Date.now()}`,
-          scannedData: null,
-          isLoading: false,
-          error: null,
-          isMarking: false,
-          checkedTickets: new Set(),
-        };
-        // Update active window after state update
-        setTimeout(() => {
-          setActiveWindowId(initialWindow.id);
-        }, 0);
-        return [initialWindow];
-      }
-
-      // Update active window if the closed window was active
-      // Use the filtered windows array to get the new active window
-      if (activeWindowId === windowIdToClose) {
-        setTimeout(() => {
-          setActiveWindowId(filteredWindows[0].id);
-        }, 0);
-      }
-
-      return filteredWindows;
-    });
-  };
-
   const updateWindow = (windowId: string, updates: Partial<ScannerWindow>) => {
-    setWindows(
-      windows.map((w) => (w.id === windowId ? { ...w, ...updates } : w))
-    );
-  };
-
-  const findWindowByQRCode = (qrData: string): ScannerWindow | null => {
-    return (
-      windows.find(
-        (w) =>
-          w.qrCode === qrData &&
-          w.scannedData !== null &&
-          w.id !== activeWindowId
-      ) || null
+    setWindows((prev) =>
+      prev.map((w) => (w.id === windowId ? { ...w, ...updates } : w))
     );
   };
 
   const handleScanSuccess = async (windowId: string, qrData: string) => {
-    // Check if this QR code is already open in another window
-    const existingWindow = findWindowByQRCode(qrData);
-    if (existingWindow) {
-      const windowIndex = windows.findIndex((w) => w.id === existingWindow.id);
-      updateWindow(windowId, {
-        isLoading: false,
-        error: `Այս QR կոդը արդեն բացված է "Պատուհան ${windowIndex + 1}"-ում`,
-        scannedData: null,
-        qrCode: qrData,
-      });
-      return;
-    }
-
-    // Get the current window to preserve checkedTickets
     const currentWindow = windows.find((w) => w.id === windowId);
     const previousCheckedTickets = currentWindow?.checkedTickets || new Set();
 
@@ -492,21 +360,17 @@ export default function AdminScannerClient({ user }: AdminScannerClientProps) {
       error: null,
       scannedData: null,
       qrCode: qrData,
-      // Preserve checkedTickets when scanning new QR code
       checkedTickets: previousCheckedTickets,
     });
 
     try {
       const result = await getOrderOrTicketByQR(qrData);
       if (result.success && result.data) {
-        // Restore checkedTickets from current window's qrCheckedTickets object
-        const currentWindow = windows.find((w) => w.id === windowId);
+        const latest = windows.find((w) => w.id === windowId);
         let restoredCheckedTickets = new Set<string>();
 
-        if (currentWindow?.qrCheckedTickets?.[qrData]) {
-          restoredCheckedTickets = new Set(
-            currentWindow.qrCheckedTickets[qrData]
-          );
+        if (latest?.qrCheckedTickets?.[qrData]) {
+          restoredCheckedTickets = new Set(latest.qrCheckedTickets[qrData]);
         }
 
         updateWindow(windowId, {
@@ -521,29 +385,19 @@ export default function AdminScannerClient({ user }: AdminScannerClientProps) {
             restoredCheckedTickets.size > 0
               ? restoredCheckedTickets
               : previousCheckedTickets,
-          qrCheckedTickets: currentWindow?.qrCheckedTickets || {},
-        });
-
-        // Մոբայլում սկանից հետո ցույց տալ սպասարկման բլոկը
-        requestAnimationFrame(() => {
-          resultPanelRef.current?.scrollIntoView({
-            behavior: 'smooth',
-            block: 'start',
-          });
+          qrCheckedTickets: latest?.qrCheckedTickets || {},
         });
       } else {
         updateWindow(windowId, {
-          error: result.error || 'QR կոդը ստուգելիս սխալ է տեղի ունեցել',
+          error: result.error || 'Տվյալները բեռնելիս սխալ է տեղի ունեցել',
           isLoading: false,
-          qrCode: undefined,
         });
       }
     } catch (err) {
-      console.error('Error scanning QR:', err);
+      console.error('Error loading session data:', err);
       updateWindow(windowId, {
-        error: 'QR կոդը ստուգելիս սխալ է տեղի ունեցել',
+        error: 'Տվյալները բեռնելիս սխալ է տեղի ունեցել',
         isLoading: false,
-        qrCode: undefined,
       });
     }
   };
@@ -985,42 +839,6 @@ export default function AdminScannerClient({ user }: AdminScannerClientProps) {
     return phone;
   };
 
-  /** Հեռախոսի մասկ՝ 0XX XXX XXX (ինչպես կայքում) */
-  const formatPhoneInput = (value: string): string => {
-    let cleaned = value.replace(/\D/g, '');
-    if (cleaned.startsWith('374')) {
-      cleaned = '0' + cleaned.slice(3);
-    }
-    cleaned = cleaned.slice(0, 9);
-    if (cleaned.length === 0) return '';
-    if (!cleaned.startsWith('0')) {
-      cleaned = '0' + cleaned.slice(0, 8);
-    }
-    const digits = cleaned.slice(1);
-    if (digits.length <= 2) return `0${digits}`;
-    if (digits.length <= 5) return `0${digits.slice(0, 2)} ${digits.slice(2)}`;
-    return `0${digits.slice(0, 2)} ${digits.slice(2, 5)} ${digits.slice(5, 8)}`;
-  };
-
-  const handleSearchQueryChange = (value: string) => {
-    // #պատվեր կամ անուն՝ առանց մասկի
-    if (value.startsWith('#') || /[^\d\s+]/.test(value)) {
-      setSearchQuery(value);
-      return;
-    }
-    const digits = value.replace(/\D/g, '');
-    // 0… / 374… → հեռախոսի մասկ; մյուս թվերը՝ պատվերի համար
-    if (
-      digits.startsWith('0') ||
-      digits.startsWith('374') ||
-      value.includes(' ')
-    ) {
-      setSearchQuery(formatPhoneInput(value));
-      return;
-    }
-    setSearchQuery(digits);
-  };
-
   const getSeatTypeLabel = (seatType: string): string => {
     const types: Record<string, string> = {
       standard: 'Ստանդարտ',
@@ -1200,435 +1018,383 @@ export default function AdminScannerClient({ user }: AdminScannerClientProps) {
     }
   };
 
-  return (
-    <div className="p-3 sm:p-6">
-      {/* Header */}
-      <div className="mb-4 flex items-start justify-between gap-3 sm:mb-6">
-        <div className="min-w-0">
-          <h1 className="mb-1 flex items-center gap-2 text-xl font-bold text-gray-900 sm:mb-2 sm:gap-3 sm:text-3xl">
-            <div className="rounded-lg bg-purple-100 p-2">
-              <QrCode className="h-5 w-5 text-purple-600 sm:h-6 sm:w-6" />
-            </div>
-            <span className="truncate">Հաճախորդի մուտք</span>
-          </h1>
-          <p className="text-sm text-gray-600 sm:text-base">
-            Սկանավորեք QR-ը հեռախոսով կամ մուտքագրեք՝ հաճախորդին սպասարկելու համար
-          </p>
-        </div>
-        <button
-          type="button"
-          onClick={createNewWindow}
-          className="inline-flex min-h-11 shrink-0 items-center gap-2 rounded-xl bg-gradient-to-r from-purple-600 to-pink-600 px-3 py-2 text-sm font-semibold text-white shadow-lg transition-all hover:from-purple-700 hover:to-pink-700 sm:px-4"
+  const scannedUser = activeWindow?.scannedData?.data?.user;
+  const customerLabel =
+    scannedUser?.name?.trim() ||
+    session.customerName?.trim() ||
+    (session.movieTitle ? session.movieTitle : `Սեսիա #${session.id}`);
+  const customerPhone =
+    scannedUser?.phone || session.customerPhone || null;
+  const bonusPoints = Math.max(
+    0,
+    Math.round(Number(scannedUser?.bonusPoints) || 0)
+  );
+  const bonusTierLabel = scannedUser?.bonusTier
+    ? TIER_LABELS_HY[scannedUser.bonusTier] || scannedUser.bonusTier
+    : null;
+  const orderRefLabel =
+    activeWindow?.scannedData?.type === 'order'
+      ? `Պատվեր #${activeWindow.scannedData.data.id}`
+      : activeWindow?.scannedData?.type === 'ticket'
+        ? `Տոմս #${activeWindow.scannedData.data.id}`
+        : session.qrCode;
+
+  const renderCustomerInfoModal = () => {
+    if (!customerInfoOpen || !activeWindow?.scannedData) return null;
+    const data = activeWindow.scannedData.data;
+    const isOrder = activeWindow.scannedData.type === 'order';
+    const activeTickets = isOrder
+      ? (data.tickets?.filter((t: any) => t.status !== 'cancelled') ?? [])
+      : [];
+    const ticketsTotal = activeTickets.reduce(
+      (sum: number, t: any) => sum + (t.price || 0),
+      0
+    );
+    const productsTotal = activeTickets.reduce((sum: number, t: any) => {
+      const ticketProducts =
+        t.orderItems?.reduce(
+          (itemSum: number, item: any) => itemSum + item.price * item.quantity,
+          0
+        ) || 0;
+      return sum + ticketProducts;
+    }, 0);
+
+    return (
+      <div className="fixed inset-0 z-[80] flex items-end justify-center bg-black/50 p-3 sm:items-center sm:p-4">
+        <div
+          className="absolute inset-0"
+          onClick={() => setCustomerInfoOpen(false)}
+          aria-hidden
+        />
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Հաճախորդի տեղեկություն"
+          className="relative z-10 flex max-h-[85vh] w-full max-w-lg flex-col overflow-hidden rounded-2xl bg-white shadow-2xl"
         >
-          <Plus className="h-5 w-5" />
-          <span className="hidden sm:inline">Նոր Պատուհան</span>
-        </button>
+          <div className="flex items-center justify-between gap-3 border-b border-gray-100 px-4 py-3">
+            <h3 className="text-base font-bold text-gray-900">
+              Հաճախորդի տեղեկություն
+            </h3>
+            <button
+              type="button"
+              onClick={() => setCustomerInfoOpen(false)}
+              className="rounded-lg p-2 text-gray-500 hover:bg-gray-100"
+              aria-label="Փակել"
+            >
+              <X className="h-5 w-5" />
+            </button>
+          </div>
+          <div className="space-y-4 overflow-y-auto p-4">
+            <ScannerCustomerBonus user={data.user} />
+            <div className="space-y-3 rounded-xl border border-gray-200 bg-gray-50 p-3 text-sm">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-semibold text-gray-900">
+                  {isOrder ? `Պատվեր #${data.id}` : `Տոմս #${data.id}`}
+                </span>
+                <span
+                  className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium ${getStatusBadge(data.status).color}`}
+                >
+                  {getStatusBadge(data.status).label}
+                </span>
+              </div>
+              {data.user?.phone && (
+                <a
+                  href={`tel:${data.user.phone}`}
+                  className="inline-flex items-center gap-2 font-medium text-purple-700 hover:underline"
+                >
+                  <Phone className="h-4 w-4" />
+                  {formatPhone(data.user.phone)}
+                </a>
+              )}
+              {data.user?.email && (
+                <div className="flex items-center gap-2 text-gray-600">
+                  <Mail className="h-4 w-4" />
+                  {data.user.email}
+                </div>
+              )}
+              <div className="flex items-center gap-2 text-gray-600">
+                <Calendar className="h-4 w-4 text-gray-500" />
+                Ստեղծվել է՝ {formatDate(data.createdAt)} {formatTime(data.createdAt)}
+              </div>
+              {isOrder ? (
+                <>
+                  <div className="flex items-center justify-between border-t border-gray-200 pt-2">
+                    <span className="font-medium text-gray-900">Ընդհանուր</span>
+                    <span className="text-lg font-bold text-green-600">
+                      {(ticketsTotal + productsTotal).toLocaleString('hy-AM')} ֏
+                    </span>
+                  </div>
+                  <div className="space-y-1 text-xs text-gray-500">
+                    <div className="flex justify-between">
+                      <span>Տոմսեր ({activeTickets.length})</span>
+                      <span>{ticketsTotal.toLocaleString('hy-AM')} ֏</span>
+                    </div>
+                    {productsTotal > 0 && (
+                      <div className="flex justify-between">
+                        <span>Ապրանքներ</span>
+                        <span>{productsTotal.toLocaleString('hy-AM')} ֏</span>
+                      </div>
+                    )}
+                  </div>
+                </>
+              ) : (
+                <div className="flex items-center justify-between border-t border-gray-200 pt-2">
+                  <span className="font-medium text-gray-900">Գին</span>
+                  <span className="text-lg font-bold text-green-600">
+                    {Number(data.price || 0).toLocaleString('hy-AM')} ֏
+                  </span>
+                </div>
+              )}
+            </div>
+          </div>
+          <div className="border-t border-gray-100 p-3">
+            <button
+              type="button"
+              onClick={() => setCustomerInfoOpen(false)}
+              className="w-full rounded-xl bg-purple-600 py-2.5 text-sm font-semibold text-white hover:bg-purple-700"
+            >
+              Փակել
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  };
+
+  return (
+    <div className="p-2 sm:p-4">
+      <div className="sticky top-0 z-30 -mx-2 mb-3 border-b border-gray-200/80 bg-gray-50/95 px-2 py-2 backdrop-blur sm:-mx-4 sm:px-4">
+        <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={goBackToScanner}
+            className="inline-flex min-h-10 items-center gap-1.5 rounded-lg border border-gray-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-gray-700 shadow-sm transition hover:bg-gray-50 sm:min-h-11 sm:px-3 sm:text-sm"
+          >
+            <ArrowLeft className="h-4 w-4" />
+            Հետ
+          </button>
+          <button
+            type="button"
+            disabled={isClosingSession || session.status !== 'open'}
+            onClick={() => void handleCloseSession()}
+            className="inline-flex min-h-10 items-center gap-1.5 rounded-lg border border-red-200 bg-red-50 px-2.5 py-1.5 text-xs font-semibold text-red-700 transition hover:bg-red-100 disabled:opacity-50 sm:min-h-11 sm:px-3 sm:text-sm"
+          >
+            <X className="h-4 w-4" />
+            Փակել
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setCustomerInfoOpen(true)}
+            disabled={!activeWindow?.scannedData}
+            className="inline-flex min-h-10 min-w-0 flex-1 items-center gap-2 rounded-lg border border-violet-200 bg-violet-50 px-2.5 py-1.5 text-left transition hover:bg-violet-100 disabled:opacity-50 sm:min-h-11 sm:max-w-md sm:px-3"
+          >
+            <User className="h-4 w-4 shrink-0 text-violet-600" />
+            <span className="min-w-0 flex-1">
+              <span className="block truncate text-xs font-bold text-gray-900 sm:text-sm">
+                {customerLabel}
+              </span>
+              <span className="block truncate text-[11px] text-violet-700">
+                {bonusPoints > 0 ? (
+                  <>
+                    <Gift className="mr-0.5 inline h-3 w-3" />
+                    {formatPoints(bonusPoints)}
+                    {bonusTierLabel ? ` · ${bonusTierLabel}` : ''}
+                  </>
+                ) : customerPhone ? (
+                  formatPhone(customerPhone)
+                ) : (
+                  'Ինֆո / բոնուս'
+                )}
+              </span>
+            </span>
+            <ChevronDown className="h-4 w-4 shrink-0 text-violet-500" />
+          </button>
+
+          {customerPayContext && (
+            <button
+              type="button"
+              onClick={() => void openCustomerTicketsModal()}
+              className="inline-flex min-h-10 shrink-0 items-center gap-1.5 rounded-lg border border-purple-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-purple-700 transition hover:bg-purple-50 sm:min-h-11 sm:px-3 sm:text-sm"
+            >
+              <Ticket className="h-4 w-4" />
+              <span className="hidden sm:inline">Այլ տոմսեր</span>
+            </button>
+          )}
+        </div>
+        {activeWindow?.scannedData && (
+          <p className="mx-auto mt-1.5 max-w-6xl truncate text-[11px] text-gray-500 sm:text-xs">
+            {orderRefLabel}
+            {session.movieTitle ? ` · ${session.movieTitle}` : ''}
+            {activeWindow.scannedData.type === 'order' &&
+              ` · ${activeWindow.scannedData.data.tickets?.length || 0} տոմս`}
+          </p>
+        )}
       </div>
 
-      {/* Windows Tabs */}
-      {windows.length > 1 && (
-        <div className="-mx-1 mb-4 flex gap-2 overflow-x-auto px-1 pb-2">
-          {windows.map((window) => (
-            <div
-              key={window.id}
-              className={`flex min-h-11 shrink-0 cursor-pointer items-center gap-2 rounded-xl px-4 py-2 transition-all ${
-                activeWindowId === window.id
-                  ? 'bg-purple-600 text-white'
-                  : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
-              }`}
-              onClick={() => setActiveWindowId(window.id)}
-            >
-              <QrCode className="h-4 w-4" />
-              <span className="text-sm font-medium">
-                Պատուհան {windows.indexOf(window) + 1}
-              </span>
-              {window.scannedData && (
-                <div className="h-2 w-2 rounded-full bg-green-400"></div>
-              )}
-              {windows.length > 1 && (
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    closeWindow(window.id);
-                  }}
-                  className="ml-1 rounded p-1 hover:bg-white/20"
-                >
-                  <X className="h-3.5 w-3.5" />
-                </button>
-              )}
-            </div>
-          ))}
-        </div>
-      )}
+      {renderCustomerInfoModal()}
 
       {activeWindow ? (
-        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2 lg:gap-6">
-          {/* Scanner */}
-          <div className="rounded-xl bg-white p-4 shadow-lg sm:p-6">
-            <h2 className="mb-3 text-lg font-bold text-gray-900 sm:mb-4 sm:text-xl">
-              QR Կոդ Սկանավորում
-              {windows.length > 1 && (
-                <span className="ml-2 text-sm font-normal text-gray-500">
-                  (Պատուհան {windows.indexOf(activeWindow) + 1})
-                </span>
-              )}
-            </h2>
-            <QRScanner
-              key={activeWindow.id}
-              onScanSuccess={(qrData) =>
-                handleScanSuccess(activeWindow.id, qrData)
-              }
-              onError={(err) => updateWindow(activeWindow.id, { error: err })}
-            />
-
-            {/* Պատվերների որոնում (առանց QR-ի) */}
-            <div className="mt-5 border-t border-gray-100 pt-5">
-              <p className="mb-2 text-sm font-semibold text-gray-700">
-                Պատվերների որոնում (առանց QR)
-              </p>
-              <div className="flex flex-col gap-2 sm:flex-row">
-                <div className="relative flex-1">
-                  <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />
-                  <input
-                    type="text"
-                    inputMode="tel"
-                    autoComplete="tel"
-                    value={searchQuery}
-                    onChange={(e) => handleSearchQueryChange(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') handleSearch();
-                    }}
-                    placeholder="0XX XXX XXX, անուն կամ #պատվեր"
-                    className="w-full rounded-xl border border-gray-300 py-3 pl-9 pr-3 text-sm focus:border-transparent focus:outline-none focus:ring-2 focus:ring-purple-500"
-                  />
-                </div>
-                <button
-                  type="button"
-                  onClick={handleSearch}
-                  disabled={isSearching || !searchQuery.trim()}
-                  className="inline-flex min-h-12 items-center justify-center rounded-xl bg-purple-600 px-5 text-sm font-medium text-white transition-colors hover:bg-purple-700 disabled:cursor-not-allowed disabled:opacity-50 sm:min-h-0 sm:py-2.5"
-                >
-                  {isSearching ? '...' : 'Որոնել'}
-                </button>
+        <div className="mx-auto max-w-6xl">
+          <div ref={resultPanelRef} className="rounded-xl bg-white p-3 shadow-lg sm:p-4">
+            {activeWindow.isLoading ? (
+              <div className="py-12 text-center text-gray-500">
+                <div className="mx-auto mb-4 h-10 w-10 animate-spin rounded-full border-b-2 border-purple-600" />
+                <p>Բեռնվում է...</p>
               </div>
-
-              {searchError && (
-                <p className="mt-2 text-sm text-gray-500">{searchError}</p>
-              )}
-
-              {searchResults.length > 0 && (
-                <div className="mt-3 space-y-2 max-h-72 overflow-y-auto">
-                  {searchResults.map((r) => (
-                    <button
-                      key={r.orderId}
-                      onClick={() => handleSelectResult(r)}
-                      className="w-full text-left p-3 border border-gray-200 rounded-lg hover:border-purple-400 hover:bg-purple-50 transition-colors"
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="font-semibold text-gray-900 text-sm">
-                          Պատվեր #{r.orderId}
-                        </span>
-                        <span className="text-sm font-bold text-green-600 shrink-0">
-                          {r.totalAmount.toLocaleString('hy-AM')} ֏
-                        </span>
-                      </div>
-                      <div className="text-xs text-gray-600 mt-1">
-                        {r.userName || 'Անանուն'}
-                        {r.userPhone ? ` • ${formatPhone(r.userPhone)}` : ''}
-                        {r.isBlocked && (
-                          <span className="ml-1 text-red-600 font-medium">
-                            (արգելափակված)
-                          </span>
-                        )}
-                      </div>
-                      <div className="text-xs text-gray-500 mt-0.5">
-                        {r.movieTitle || 'ֆիլմ'}
-                        {r.startTime
-                          ? ` • ${formatDate(r.startTime)} ${formatTime(r.startTime)}`
-                          : ''}
-                      </div>
-                      <div className="flex flex-wrap items-center gap-1.5 mt-2">
-                        {r.tickets.map((ticket) => {
-                          const badge = getStatusBadge(ticket.status);
-                          return (
-                            <span
-                              key={ticket.id}
-                              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium ${badge.color}`}
-                            >
-                              {ticket.seatLabel
-                                ? `Աթոռ ${ticket.seatLabel}`
-                                : `Տոմս #${ticket.id}`}
-                              <span className="opacity-80">•</span>
-                              {badge.label}
-                            </span>
-                          );
-                        })}
-                      </div>
-                      {(r.reservedCount > 0 ||
-                        r.paidCount > 0 ||
-                        r.usedCount > 0) && (
-                        <div className="text-xs text-gray-500 mt-1.5">
-                          {r.reservedCount > 0 && (
-                            <span>{r.reservedCount} չվճարված</span>
-                          )}
-                          {r.reservedCount > 0 && r.paidCount > 0 && ' • '}
-                          {r.paidCount > 0 && (
-                            <span>{r.paidCount} վճարված</span>
-                          )}
-                          {(r.reservedCount > 0 || r.paidCount > 0) &&
-                            r.usedCount > 0 &&
-                            ' • '}
-                          {r.usedCount > 0 && (
-                            <span>{r.usedCount} մուտք գործած</span>
-                          )}
-                          <span> / {r.seatCount} աթոռ</span>
-                        </div>
-                      )}
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-            {activeWindow.isLoading && (
-              <div className="mt-4 text-center">
-                <div className="inline-block animate-spin rounded-full h-8 w-8 border-b-2 border-purple-600"></div>
-                <p className="mt-2 text-gray-600">Ստուգվում է...</p>
-              </div>
-            )}
-            {activeWindow.error && (
-              <div
-                className={`mt-4 p-4 rounded-lg ${
-                  activeWindow.error.includes('արդեն բացված է')
-                    ? 'bg-blue-50 border border-blue-200'
-                    : 'bg-red-50 border border-red-200'
-                }`}
-              >
+            ) : activeWindow.error ? (
+              <div className="rounded-lg border border-red-200 bg-red-50 p-4">
                 <div className="flex items-start gap-3">
-                  {activeWindow.error.includes('արդեն բացված է') ? (
-                    <Info className="w-5 h-5 text-blue-600 shrink-0 mt-0.5" />
-                  ) : (
-                    <AlertCircle className="w-5 h-5 text-red-600 shrink-0 mt-0.5" />
-                  )}
-                  <div className="flex-1">
-                    <p
-                      className={
-                        activeWindow.error.includes('արդեն բացված է')
-                          ? 'text-blue-700'
-                          : 'text-red-700'
+                  <AlertCircle className="mt-0.5 h-5 w-5 shrink-0 text-red-600" />
+                  <div>
+                    <p className="text-red-700">{activeWindow.error}</p>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void handleScanSuccess(activeWindow.id, session.qrCode)
                       }
+                      className="mt-3 inline-flex items-center gap-2 rounded-lg bg-purple-600 px-4 py-2 text-sm font-medium text-white hover:bg-purple-700"
                     >
-                      {activeWindow.error}
-                    </p>
-                    {activeWindow.error.includes('արդեն բացված է') &&
-                      activeWindow.qrCode && (
-                        <button
-                          onClick={() => {
-                            const existingWindow = windows.find(
-                              (w) =>
-                                w.qrCode === activeWindow.qrCode &&
-                                w.id !== activeWindow.id &&
-                                w.scannedData !== null
-                            );
-                            if (existingWindow) {
-                              setActiveWindowId(existingWindow.id);
-                              // Clear error from current window
-                              updateWindow(activeWindow.id, {
-                                error: null,
-                                qrCode: undefined,
-                              });
-                            }
-                          }}
-                          className="mt-3 flex items-center gap-2 px-4 py-2 bg-purple-600 text-white rounded-lg font-medium hover:bg-purple-700 transition-colors text-sm"
-                        >
-                          <ArrowRight className="w-4 h-4" />
-                          Անցնել այդ պատուհանին
-                        </button>
-                      )}
+                      <ArrowRight className="h-4 w-4" />
+                      Կրկին փորձել
+                    </button>
                   </div>
                 </div>
               </div>
-            )}
-          </div>
-
-          {/* Scanned Data */}
-          <div
-            ref={resultPanelRef}
-            className="scroll-mt-20 rounded-xl bg-white p-4 shadow-lg sm:p-6 lg:scroll-mt-4"
-          >
-            <div className="mb-4 flex items-center justify-between gap-3">
-              <h2 className="text-lg font-bold text-gray-900 sm:text-xl">
-                Տոմսի/Պատվերի Տեղեկություն
-              </h2>
-              {customerPayContext && (
-                <button
-                  type="button"
-                  onClick={() => void openCustomerTicketsModal()}
-                  className="inline-flex min-h-11 shrink-0 items-center gap-2 rounded-xl border border-purple-200 bg-purple-50 px-3 py-2 text-sm font-medium text-purple-700 transition-colors hover:bg-purple-100"
-                >
-                  <Ticket className="h-4 w-4" />
-                  <span className="hidden sm:inline">Հաճախորդի տոմսեր</span>
-                  <span className="sm:hidden">Տոմսեր</span>
-                </button>
-              )}
-            </div>
-            {!activeWindow.scannedData ? (
-              <div className="text-center py-12 text-gray-500">
-                <QrCode className="w-16 h-16 mx-auto mb-4 opacity-30" />
-                <p>Սկանավորեք QR կոդը տեղեկություն ստանալու համար</p>
+            ) : !activeWindow.scannedData ? (
+              <div className="py-12 text-center text-gray-500">
+                <QrCode className="mx-auto mb-4 h-16 w-16 opacity-30" />
+                <p>Տվյալները հասանելի չեն</p>
               </div>
             ) : activeWindow.scannedData.type === 'order' ? (
-              <div className="space-y-4">
-                {/* Order Info — փակովի */}
-                <div className="overflow-hidden rounded-lg border border-purple-200 bg-purple-50">
-                  <button
-                    type="button"
-                    onClick={() => setDetailsExpanded((v) => !v)}
-                    className="flex w-full items-center gap-3 px-4 py-3 text-left transition hover:bg-purple-100/60"
-                    aria-expanded={detailsExpanded}
-                  >
-                    <div className="min-w-0 flex-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <h3 className="font-semibold text-gray-900">
-                          Պատվեր #{activeWindow.scannedData.data.id}
-                        </h3>
-                        <span
-                          className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium ${getStatusBadge(activeWindow.scannedData.data.status).color}`}
-                        >
-                          {
-                            getStatusBadge(activeWindow.scannedData.data.status)
-                              .label
-                          }
-                        </span>
-                      </div>
-                      <p className="mt-0.5 truncate text-xs text-gray-600">
-                        {activeWindow.scannedData.data.user?.name ||
-                          `Օգտատեր #${activeWindow.scannedData.data.user?.id}`}
-                        {activeWindow.scannedData.data.user?.phone
-                          ? ` · ${formatPhone(activeWindow.scannedData.data.user.phone)}`
-                          : ''}
-                      </p>
-                    </div>
-                    <ChevronDown
-                      className={`h-5 w-5 shrink-0 text-purple-600 transition-transform ${
-                        detailsExpanded ? 'rotate-180' : ''
-                      }`}
-                    />
-                  </button>
-
-                  {detailsExpanded && (
-                    <div className="space-y-3 border-t border-purple-200 px-4 pb-4 pt-3">
-                      <div className="pb-3 border-b border-purple-200">
-                        <div className="mb-2 flex items-center gap-2">
-                          <User className="h-4 w-4 text-purple-600" />
-                          <span className="font-medium text-gray-900">
-                            {activeWindow.scannedData.data.user?.name ||
-                              `Օգտատեր #${activeWindow.scannedData.data.user?.id}`}
-                          </span>
-                        </div>
-                        {activeWindow.scannedData.data.user?.phone && (
-                          <a
-                            href={`tel:${activeWindow.scannedData.data.user.phone}`}
-                            className="inline-flex min-h-10 items-center gap-2 text-sm font-medium text-purple-700 hover:underline"
-                          >
-                            <Phone className="h-4 w-4" />
-                            {formatPhone(
-                              activeWindow.scannedData.data.user.phone
-                            )}
-                          </a>
-                        )}
-                        {activeWindow.scannedData.data.user?.email && (
-                          <div className="flex items-center gap-2 text-sm text-gray-600">
-                            <Mail className="h-4 w-4" />
-                            {activeWindow.scannedData.data.user.email}
-                          </div>
-                        )}
-                      </div>
-
-                      <div className="space-y-2 text-sm">
-                        <div className="flex items-center gap-2">
-                          <Calendar className="h-4 w-4 text-gray-500" />
-                          <span className="text-gray-600">
-                            Ստեղծվել է:{' '}
-                            {formatDate(
-                              activeWindow.scannedData.data.createdAt
-                            )}{' '}
-                            {formatTime(
-                              activeWindow.scannedData.data.createdAt
-                            )}
-                          </span>
-                        </div>
-                        <div className="flex items-center justify-between border-t border-purple-200 pt-2">
-                          <div className="flex items-center gap-2">
-                            <DollarSign className="h-4 w-4 text-green-600" />
-                            <span className="font-medium text-gray-900">
-                              Ընդհանուր գումար:
-                            </span>
-                          </div>
-                          <span className="text-lg font-bold text-green-600">
-                            {(
-                              activeWindow.scannedData.data.tickets?.reduce(
-                                (sum: number, t: any) => {
-                                  if (t.status === 'cancelled') return sum;
-                                  const products =
-                                    t.orderItems?.reduce(
-                                      (s: number, item: any) =>
-                                        s + item.price * item.quantity,
-                                      0
-                                    ) || 0;
-                                  return sum + (t.price || 0) + products;
-                                },
-                                0
-                              ) ?? 0
-                            ).toLocaleString('hy-AM')}{' '}
-                            ֏
-                          </span>
-                        </div>
-
-                        {(() => {
-                          const activeTickets =
-                            activeWindow.scannedData.data.tickets?.filter(
-                              (t: any) => t.status !== 'cancelled'
-                            ) ?? [];
-                          const ticketsTotal = activeTickets.reduce(
-                            (sum: number, t: any) => sum + (t.price || 0),
-                            0
-                          );
-                          const productsTotal = activeTickets.reduce(
-                            (sum: number, t: any) => {
-                              const ticketProducts =
-                                t.orderItems?.reduce(
-                                  (itemSum: number, item: any) =>
-                                    itemSum + item.price * item.quantity,
-                                  0
-                                ) || 0;
-                              return sum + ticketProducts;
-                            },
-                            0
-                          );
-
-                          return (
-                            <div className="space-y-1 border-t border-purple-200 pt-2 text-xs text-gray-500">
-                              <div className="flex justify-between">
-                                <span>Տոմսեր ({activeTickets.length}):</span>
-                                <span>
-                                  {ticketsTotal.toLocaleString('hy-AM')} ֏
+              <div className="space-y-3">
+                {/* Tickets */}
+                <div>
+                  <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                    <h4 className="flex items-center gap-2 font-semibold text-gray-900">
+                      <Ticket className="h-5 w-5" />
+                      Տոմսեր ({activeWindow.scannedData.data.tickets.length})
+                    </h4>
+                    <div className="flex flex-wrap items-center gap-3">
+                      {(() => {
+                        const tickets =
+                          activeWindow.scannedData.data.tickets ?? [];
+                        const usedCount = tickets.filter(
+                          (t: any) => t.status === 'used'
+                        ).length;
+                        const paidCount = tickets.filter(
+                          (t: any) => t.status === 'paid'
+                        ).length;
+                        const total = tickets.length;
+                        const entryLocked = orderNeedsQrScan(tickets);
+                        return (
+                          <>
+                            <div className="flex items-center gap-3 text-sm text-gray-600">
+                              <span className="flex items-center gap-1">
+                                <CheckCircle className="h-4 w-4 text-green-600" />
+                                Մուտք գործած:{' '}
+                                <span className="font-semibold text-green-600">
+                                  {usedCount}
                                 </span>
-                              </div>
-                              {productsTotal > 0 && (
-                                <div className="flex justify-between">
-                                  <span>Արտադրանքներ:</span>
-                                  <span>
-                                    {productsTotal.toLocaleString('hy-AM')} ֏
-                                  </span>
-                                </div>
-                              )}
+                              </span>
+                              <span className="flex items-center gap-1">
+                                <XCircle className="h-4 w-4 text-gray-400" />
+                                Չի մուտք գործել:{' '}
+                                <span className="font-semibold text-gray-600">
+                                  {total - usedCount}
+                                </span>
+                              </span>
                             </div>
-                          );
-                        })()}
-                      </div>
+                            {paidCount > 0 && (
+                              <button
+                                type="button"
+                                disabled={
+                                  activeWindow.isMarking || entryLocked
+                                }
+                                onClick={() => {
+                                  if (
+                                    !requireProductsScannedOrPrompt(
+                                      activeWindow.scannedData
+                                    )
+                                  ) {
+                                    return;
+                                  }
+                                  void handleMarkAsUsed(activeWindow.id);
+                                }}
+                                className="flex items-center gap-1.5 rounded-lg bg-gradient-to-r from-green-600 to-emerald-600 px-3 py-1.5 text-xs font-semibold text-white shadow-sm transition hover:from-green-700 hover:to-emerald-700 disabled:cursor-not-allowed disabled:opacity-50"
+                                title={
+                                  entryLocked
+                                    ? 'Նախ սկանավորեք ապրանքների QR-ները'
+                                    : `Նշել բոլոր ${paidCount} վճարված տոմսը որպես անցկացված`
+                                }
+                              >
+                                {activeWindow.isMarking ? (
+                                  <div className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-white border-t-transparent" />
+                                ) : (
+                                  <Check className="h-3.5 w-3.5" />
+                                )}
+                                Բոլորը անցկացված
+                                {paidCount > 1 ? ` (${paidCount})` : ''}
+                              </button>
+                            )}
+                          </>
+                        );
+                      })()}
+                      {activeWindow.scannedData.data.tickets.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setTicketsFullscreenOpen(true)}
+                          className="flex items-center gap-1.5 rounded-lg border border-purple-200 bg-purple-50 px-3 py-1.5 text-xs font-semibold text-purple-700 transition hover:bg-purple-100"
+                          title="Բոլոր տոմսերը լրիվ էկրանով"
+                        >
+                          <Maximize2 className="h-3.5 w-3.5" />
+                          Լրիվ էկրան
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  {orderNeedsQrScan(
+                    activeWindow.scannedData.data.tickets ?? []
+                  ) && (
+                    <div className="mb-3 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-medium text-amber-800">
+                      Տոմսերի մուտքը կողպված է, մինչև ապրանքների QR-ները
+                      սկանավորվեն։
                     </div>
                   )}
+                  <div className="grid max-h-[min(24rem,52vh)] grid-cols-2 gap-2 overflow-y-auto sm:grid-cols-3 lg:grid-cols-4">
+                    {activeWindow.scannedData.data.tickets.map(
+                      (ticket: any) => (
+                        <TicketCard
+                          key={ticket.id}
+                          ticket={ticket}
+                          formatDate={formatDate}
+                          formatTime={formatTime}
+                          getStatusBadge={getStatusBadge}
+                          getSeatTypeLabel={getSeatTypeLabel}
+                          onCheckedChange={async (ticketId, checked) =>
+                            handleTicketEntryChange(Number(ticketId), checked)
+                          }
+                          isChecked={ticket.status === 'used'}
+                          entryMode
+                          hideProducts
+                          compact
+                          entryLocked={orderNeedsQrScan(
+                            activeWindow.scannedData.data.tickets ?? []
+                          )}
+                          onEntryLockedClick={() => {
+                            void requireProductsScannedOrPrompt(
+                              activeWindow.scannedData
+                            );
+                          }}
+                          onCancelTicket={handleCancelTicket}
+                          isCancelling={
+                            cancellingTicketId === Number(ticket.id)
+                          }
+                        />
+                      )
+                    )}
+                  </div>
                 </div>
 
                 {/* Պատվերի բոլոր ապրանքները՝ մեկ տեղում */}
@@ -1647,7 +1413,7 @@ export default function AdminScannerClient({ user }: AdminScannerClientProps) {
                   if (productLines.length === 0 && !addTarget) return null;
 
                   return (
-                    <div className="rounded-xl border-2 border-amber-300 bg-amber-50/70 p-4 shadow-sm">
+                    <div className="rounded-xl border border-amber-300 bg-amber-50/70 p-3">
                       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                         <div>
                           <h4 className="flex items-center gap-2 font-semibold text-gray-900">
@@ -1702,7 +1468,7 @@ export default function AdminScannerClient({ user }: AdminScannerClientProps) {
                       </div>
 
                       {productLines.length > 0 ? (
-                        <div className="max-h-72 space-y-2 overflow-y-auto">
+                        <div className="max-h-36 space-y-1.5 overflow-y-auto">
                           {productLines.map((item) => {
                             const canRemove =
                               item.ticketStatus === 'reserved' ||
@@ -1766,96 +1532,6 @@ export default function AdminScannerClient({ user }: AdminScannerClientProps) {
                   );
                 })()}
 
-                {/* Tickets */}
-                <div>
-                  <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-                    <h4 className="flex items-center gap-2 font-semibold text-gray-900">
-                      <Ticket className="h-5 w-5" />
-                      Տոմսեր ({activeWindow.scannedData.data.tickets.length})
-                    </h4>
-                    <div className="flex flex-wrap items-center gap-3">
-                      {(() => {
-                        const usedCount =
-                          activeWindow.scannedData.data.tickets.filter(
-                            (t: any) => t.status === 'used'
-                          ).length;
-                        const total =
-                          activeWindow.scannedData.data.tickets.length;
-                        return (
-                          <div className="flex items-center gap-3 text-sm text-gray-600">
-                            <span className="flex items-center gap-1">
-                              <CheckCircle className="h-4 w-4 text-green-600" />
-                              Մուտք գործած:{' '}
-                              <span className="font-semibold text-green-600">
-                                {usedCount}
-                              </span>
-                            </span>
-                            <span className="flex items-center gap-1">
-                              <XCircle className="h-4 w-4 text-gray-400" />
-                              Չի մուտք գործել:{' '}
-                              <span className="font-semibold text-gray-600">
-                                {total - usedCount}
-                              </span>
-                            </span>
-                          </div>
-                        );
-                      })()}
-                      {activeWindow.scannedData.data.tickets.length > 0 && (
-                        <button
-                          type="button"
-                          onClick={() => setTicketsFullscreenOpen(true)}
-                          className="flex items-center gap-1.5 rounded-lg border border-purple-200 bg-purple-50 px-3 py-1.5 text-xs font-semibold text-purple-700 transition hover:bg-purple-100"
-                          title="Բոլոր տոմսերը լրիվ էկրանով"
-                        >
-                          <Maximize2 className="h-3.5 w-3.5" />
-                          Լրիվ էկրան
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                  {orderNeedsQrScan(
-                    activeWindow.scannedData.data.tickets ?? []
-                  ) && (
-                    <div className="mb-3 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-medium text-amber-800">
-                      Տոմսերի մուտքը կողպված է, մինչև ապրանքների QR-ները
-                      սկանավորվեն։
-                    </div>
-                  )}
-                  <div className="grid max-h-[28rem] grid-cols-1 gap-3 overflow-y-auto sm:grid-cols-2 lg:grid-cols-3">
-                    {activeWindow.scannedData.data.tickets.map(
-                      (ticket: any) => (
-                        <TicketCard
-                          key={ticket.id}
-                          ticket={ticket}
-                          formatDate={formatDate}
-                          formatTime={formatTime}
-                          getStatusBadge={getStatusBadge}
-                          getSeatTypeLabel={getSeatTypeLabel}
-                          onCheckedChange={async (ticketId, checked) =>
-                            handleTicketEntryChange(Number(ticketId), checked)
-                          }
-                          isChecked={ticket.status === 'used'}
-                          entryMode
-                          hideProducts
-                          compact
-                          entryLocked={orderNeedsQrScan(
-                            activeWindow.scannedData.data.tickets ?? []
-                          )}
-                          onEntryLockedClick={() => {
-                            void requireProductsScannedOrPrompt(
-                              activeWindow.scannedData
-                            );
-                          }}
-                          onCancelTicket={handleCancelTicket}
-                          isCancelling={
-                            cancellingTicketId === Number(ticket.id)
-                          }
-                        />
-                      )
-                    )}
-                  </div>
-                </div>
-
                 {/* Դրամարկղ-վճարում՝ չվճարված ամրագրման համար */}
                 {(() => {
                   const reserved = activeWindow.scannedData.data.tickets.filter(
@@ -1880,6 +1556,20 @@ export default function AdminScannerClient({ user }: AdminScannerClientProps) {
                     0
                   );
                   const grandTotal = ticketsTotal + productsTotal;
+                  const bonusPoints = Math.max(
+                    0,
+                    Math.round(
+                      Number(
+                        activeWindow.scannedData.data.user?.bonusPoints
+                      ) || 0
+                    )
+                  );
+                  const bonusApplied = Math.min(
+                    payBonusPoints,
+                    bonusPoints,
+                    grandTotal
+                  );
+                  const payableTotal = Math.max(0, grandTotal - bonusApplied);
                   return (
                     <div className="rounded-xl border-2 border-amber-200 bg-amber-50/60 p-4 space-y-3">
                       <div className="flex items-center justify-between">
@@ -1888,15 +1578,29 @@ export default function AdminScannerClient({ user }: AdminScannerClientProps) {
                           Վճարում դրամարկղում
                         </h4>
                         <span className="text-lg font-bold text-amber-700">
-                          {grandTotal.toLocaleString('hy-AM')} ֏
+                          {payableTotal.toLocaleString('hy-AM')} ֏
                         </span>
                       </div>
                       <p className="text-xs text-gray-500">
                         {reserved.length} չվճարված տոմս
                         {productsTotal > 0 ? ' + ապրանքներ' : ''}
+                        {bonusApplied > 0
+                          ? ` · բոնուս −${bonusApplied.toLocaleString('hy-AM')} ֏`
+                          : ''}
+                        {bonusApplied > 0
+                          ? ` · ընդամենը ${grandTotal.toLocaleString('hy-AM')} ֏`
+                          : ''}
                       </p>
+                      <ScannerCustomerBonus
+                        user={activeWindow.scannedData.data.user}
+                        payableTotal={grandTotal}
+                        bonusToUse={payBonusPoints}
+                        onBonusToUseChange={setPayBonusPoints}
+                        disabled={isPaying}
+                        spendOnly
+                      />
                       <PaymentPanel
-                        total={grandTotal}
+                        total={payableTotal}
                         method={payMethod}
                         setMethod={setPayMethod}
                         cashReceived={payCash}
@@ -1909,7 +1613,11 @@ export default function AdminScannerClient({ user }: AdminScannerClientProps) {
                       )}
                       <button
                         onClick={() =>
-                          handlePayReservation(activeWindow.id, grandTotal)
+                          handlePayReservation(
+                            activeWindow.id,
+                            payableTotal,
+                            bonusApplied
+                          )
                         }
                         disabled={isPaying}
                         className="w-full flex items-center justify-center gap-2 px-6 py-3 bg-gradient-to-r from-amber-500 to-orange-500 text-white rounded-lg font-semibold hover:from-amber-600 hover:to-orange-600 transition-all disabled:opacity-50 disabled:cursor-not-allowed shadow-lg"
@@ -1923,7 +1631,7 @@ export default function AdminScannerClient({ user }: AdminScannerClientProps) {
                           <>
                             <Banknote className="w-5 h-5" />
                             Ստանալ վճարումը (
-                            {grandTotal.toLocaleString('hy-AM')} ֏)
+                            {payableTotal.toLocaleString('hy-AM')} ֏)
                           </>
                         )}
                       </button>
@@ -1934,110 +1642,11 @@ export default function AdminScannerClient({ user }: AdminScannerClientProps) {
                 {/* Ամեն տոմս մուտք է գործում առանձին՝ քարտի վրայի նշման միջոցով */}
               </div>
             ) : (
-              <div className="space-y-4">
-                {/* Ticket Info */}
-                {/* Ticket Info — փակովի */}
-                <div className="overflow-hidden rounded-lg border border-purple-200 bg-purple-50">
-                  <button
-                    type="button"
-                    onClick={() => setDetailsExpanded((v) => !v)}
-                    className="flex w-full items-center gap-3 px-4 py-3 text-left transition hover:bg-purple-100/60"
-                    aria-expanded={detailsExpanded}
-                  >
-                    <div className="min-w-0 flex-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <h3 className="font-semibold text-gray-900">
-                          Տոմս #{activeWindow.scannedData.data.id}
-                        </h3>
-                        <span
-                          className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium ${getStatusBadge(activeWindow.scannedData.data.status).color}`}
-                        >
-                          {
-                            getStatusBadge(activeWindow.scannedData.data.status)
-                              .label
-                          }
-                        </span>
-                      </div>
-                      <p className="mt-0.5 truncate text-xs text-gray-600">
-                        {activeWindow.scannedData.data.user?.name ||
-                          `Օգտատեր #${activeWindow.scannedData.data.user?.id}`}
-                        {activeWindow.scannedData.data.price != null
-                          ? ` · ${Number(activeWindow.scannedData.data.price).toLocaleString('hy-AM')} ֏`
-                          : ''}
-                      </p>
-                    </div>
-                    <ChevronDown
-                      className={`h-5 w-5 shrink-0 text-purple-600 transition-transform ${
-                        detailsExpanded ? 'rotate-180' : ''
-                      }`}
-                    />
-                  </button>
-
-                  {detailsExpanded && (
-                    <div className="space-y-3 border-t border-purple-200 px-4 pb-4 pt-3">
-                      <div className="border-b border-purple-200 pb-3">
-                        <div className="mb-2 flex items-center gap-2">
-                          <User className="h-4 w-4 text-purple-600" />
-                          <span className="font-medium text-gray-900">
-                            {activeWindow.scannedData.data.user?.name ||
-                              `Օգտատեր #${activeWindow.scannedData.data.user?.id}`}
-                          </span>
-                        </div>
-                        {activeWindow.scannedData.data.user?.phone && (
-                          <a
-                            href={`tel:${activeWindow.scannedData.data.user.phone}`}
-                            className="inline-flex min-h-10 items-center gap-2 text-sm font-medium text-purple-700 hover:underline"
-                          >
-                            <Phone className="h-4 w-4" />
-                            {formatPhone(
-                              activeWindow.scannedData.data.user.phone
-                            )}
-                          </a>
-                        )}
-                        {activeWindow.scannedData.data.user?.email && (
-                          <div className="flex items-center gap-2 text-sm text-gray-600">
-                            <Mail className="h-4 w-4" />
-                            {activeWindow.scannedData.data.user.email}
-                          </div>
-                        )}
-                      </div>
-
-                      <div className="space-y-2 text-sm">
-                        <div className="flex items-center gap-2">
-                          <Calendar className="h-4 w-4 text-gray-500" />
-                          <span className="text-gray-600">
-                            Ստեղծվել է:{' '}
-                            {formatDate(
-                              activeWindow.scannedData.data.createdAt
-                            )}{' '}
-                            {formatTime(
-                              activeWindow.scannedData.data.createdAt
-                            )}
-                          </span>
-                        </div>
-                        <div className="flex items-center justify-between border-t border-purple-200 pt-2">
-                          <div className="flex items-center gap-2">
-                            <DollarSign className="h-4 w-4 text-green-600" />
-                            <span className="font-medium text-gray-900">
-                              Գին:
-                            </span>
-                          </div>
-                          <span className="text-lg font-bold text-green-600">
-                            {activeWindow.scannedData.data.price?.toLocaleString(
-                              'hy-AM'
-                            )}{' '}
-                            ֏
-                          </span>
-                        </div>
-                      </div>
-                    </div>
-                  )}
-                </div>
-
+              <div className="space-y-3">
                 {/* Movie Info */}
                 {activeWindow.scannedData.data.screening?.movie && (
-                  <div className="p-4 border border-gray-200 rounded-lg">
-                    <div className="flex items-start gap-4">
+                  <div className="rounded-lg border border-gray-200 p-3">
+                    <div className="flex items-start gap-3">
                       {activeWindow.scannedData.data.screening.movie.image && (
                         <Image
                           src={
@@ -2046,8 +1655,8 @@ export default function AdminScannerClient({ user }: AdminScannerClientProps) {
                           alt={
                             activeWindow.scannedData.data.screening.movie.title
                           }
-                          width={80}
-                          height={120}
+                          width={56}
+                          height={84}
                           className="rounded-lg object-cover"
                         />
                       )}
@@ -2355,6 +1964,15 @@ export default function AdminScannerClient({ user }: AdminScannerClientProps) {
             getSeatTypeLabel={getSeatTypeLabel}
             onEntryChange={handleTicketEntryChange}
             onScanOrderProducts={openOrderProductsScan}
+            isMarkingAll={activeWindow.isMarking}
+            onMarkAllAsUsed={() => {
+              if (
+                !requireProductsScannedOrPrompt(activeWindow.scannedData)
+              ) {
+                return;
+              }
+              void handleMarkAsUsed(activeWindow.id);
+            }}
           />
         )}
 

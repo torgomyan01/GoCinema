@@ -10,7 +10,7 @@ import {
   isUnpaidHeldStatus,
 } from '@/lib/reservation';
 import { createNotification, formatAmd } from '@/lib/notifications';
-import { awardBonusForSale } from '@/lib/bonus';
+import { awardBonusForSale, recordBonusMovement, WALK_IN_PHONE } from '@/lib/bonus';
 import {
   isQuantityOnlyProduct,
   QUANTITY_ONLY_CATEGORIES,
@@ -49,7 +49,14 @@ async function requireStaff() {
 
 const ORDER_INCLUDE = {
   user: {
-    select: { id: true, name: true, phone: true, email: true },
+    select: {
+      id: true,
+      name: true,
+      phone: true,
+      email: true,
+      bonusPoints: true,
+      bonusTier: true,
+    },
   },
   tickets: {
     include: {
@@ -84,7 +91,16 @@ const ORDER_INCLUDE = {
 } as const;
 
 const TICKET_INCLUDE = {
-  user: { select: { id: true, name: true, phone: true, email: true } },
+  user: {
+    select: {
+      id: true,
+      name: true,
+      phone: true,
+      email: true,
+      bonusPoints: true,
+      bonusTier: true,
+    },
+  },
   screening: {
     include: {
       movie: {
@@ -1725,6 +1741,8 @@ export async function payReservationAtCounter(input: {
   orderId: number;
   method: 'cash' | 'card';
   amountPaid?: number;
+  /** Բոնուսային միավորներ՝ 1 միավոր = 1 ֏ զեղչ վճարից */
+  bonusPointsToUse?: number;
 }) {
   try {
     const staff = await requireStaff();
@@ -1734,6 +1752,10 @@ export async function payReservationAtCounter(input: {
 
     const { orderId } = input;
     const method: 'cash' | 'card' = input.method === 'card' ? 'card' : 'cash';
+    const bonusRequested = Math.max(
+      0,
+      Math.round(Number(input.bonusPointsToUse) || 0)
+    );
 
     const order = await prisma.order.findUnique({
       where: { id: orderId },
@@ -1750,7 +1772,14 @@ export async function payReservationAtCounter(input: {
             units: { select: { qrCode: true } },
           },
         },
-        user: { select: { id: true } },
+        user: {
+          select: {
+            id: true,
+            phone: true,
+            bonusPoints: true,
+            name: true,
+          },
+        },
       },
     });
 
@@ -1813,19 +1842,59 @@ export async function payReservationAtCounter(input: {
     );
     const grandTotal = ticketsTotal + productsTotal;
 
-    let amountPaid: number | null = grandTotal;
+    const canUseBonus =
+      order.user &&
+      order.user.phone !== WALK_IN_PHONE &&
+      order.user.bonusPoints > 0;
+    const bonusApplied = canUseBonus
+      ? Math.min(bonusRequested, order.user.bonusPoints, grandTotal)
+      : 0;
+    if (bonusRequested > 0 && bonusApplied <= 0) {
+      return {
+        success: false,
+        error: 'Բոնուսային միավորները հասանելի չեն այս հաճախորդի համար',
+      };
+    }
+    if (bonusRequested > 0 && bonusApplied < bonusRequested) {
+      return {
+        success: false,
+        error: `Բոնուսից կարելի է օգտագործել առավելագույնը ${bonusApplied} միավոր`,
+      };
+    }
+
+    const payableTotal = Math.max(0, grandTotal - bonusApplied);
+
+    let amountPaid: number | null = payableTotal;
     if (method === 'cash') {
       const received = Number(input.amountPaid);
-      if (!Number.isFinite(received) || received < grandTotal) {
+      if (!Number.isFinite(received) || received < payableTotal) {
         return {
           success: false,
-          error: 'Ստացված կանխիկ գումարը չի կարող պակաս լինել ընդհանուր գումարից',
+          error: 'Ստացված կանխիկ գումարը չի կարող պակաս լինել վճարվող գումարից',
         };
       }
       amountPaid = received;
     }
 
-    await prisma.$transaction(async (tx) => {
+    // Թունելի/դանդաղ DB-ի դեպքում 5s default-ը հաճախ չի բավականացնում
+    // (տոմսեր + վճարումներ + բոնուս redeem/earn)
+    await prisma.$transaction(
+      async (tx) => {
+      if (bonusApplied > 0) {
+        const spent = await recordBonusMovement(tx, {
+          userId: order.userId,
+          points: -bonusApplied,
+          type: 'redeem',
+          description: `Դրամարկղի վճարում · պատվեր #${order.id}`,
+          orderId: order.id,
+          createdById: Number(staff.id) || null,
+          requireFullAmount: true,
+        });
+        if (!spent || Math.abs(spent.applied) < bonusApplied) {
+          throw new Error('BONUS_SPEND_FAILED');
+        }
+      }
+
       for (const ticket of reservedTickets) {
         await tx.ticket.update({
           where: { id: ticket.id },
@@ -1887,24 +1956,38 @@ export async function payReservationAtCounter(input: {
         },
       });
 
-      // Բոնուսային միավորներ՝ ամրագրումը վճարող օգտատիրոջը
+      // Բոնուս՝ վաստակ միայն կանխիկ/քարտով վճարված մասից
+      let earnTickets = ticketsTotal;
+      let earnProducts = productsTotal;
+      let bonusLeft = bonusApplied;
+      if (bonusLeft > 0) {
+        const fromTickets = Math.min(bonusLeft, earnTickets);
+        earnTickets -= fromTickets;
+        bonusLeft -= fromTickets;
+        earnProducts = Math.max(0, earnProducts - bonusLeft);
+      }
       await awardBonusForSale(tx, {
         userId: order.userId,
-        ticketAmount: ticketsTotal,
-        productAmount: productsTotal,
+        ticketAmount: earnTickets,
+        productAmount: earnProducts,
         orderId: order.id,
         source: 'scanner',
       });
-    });
+      },
+      { timeout: 30000 }
+    );
 
     revalidatePath('/admin/scanner');
     revalidatePath('/admin/tickets');
     revalidatePath('/tickets');
+    revalidatePath('/bonus');
 
     await createNotification({
       type: 'box_office',
       title: 'Դրամարկղ՝ ամրագրման վճարում',
-      message: `Պատվեր #${order.id}: ${reservedTickets.length} ամրագրված տոմս վճարվեց (${method === 'cash' ? 'կանխիկ' : 'քարտ'}), ${formatAmd(grandTotal)}`,
+      message: `Պատվեր #${order.id}: ${reservedTickets.length} ամրագրված տոմս վճարվեց (${method === 'cash' ? 'կանխիկ' : 'քարտ'}), ${formatAmd(payableTotal)}${
+        bonusApplied > 0 ? ` · բոնուս −${formatAmd(bonusApplied)}` : ''
+      }`,
       link: '/admin/scanner',
     });
     revalidatePath('/admin/notifications');
@@ -1952,6 +2035,13 @@ export async function payReservationAtCounter(input: {
         }
       }
     }
+    if (bonusApplied > 0) {
+      fiscalLines.push({
+        name: 'Բոնուսային զեղչ',
+        price: -bonusApplied,
+        qty: 1,
+      });
+    }
 
     const fiscalTotal = fiscalLines.reduce(
       (sum, line) => sum + line.price * line.qty,
@@ -1961,18 +2051,29 @@ export async function payReservationAtCounter(input: {
     return {
       success: true,
       total: grandTotal,
+      payableTotal,
+      bonusApplied,
       amountPaid,
-      change: method === 'cash' ? (amountPaid as number) - grandTotal : 0,
+      change: method === 'cash' ? (amountPaid as number) - payableTotal : 0,
       paidCount: reservedTickets.length,
-      message: `${reservedTickets.length} տոմս վճարվեց դրամարկղում`,
+      message:
+        bonusApplied > 0
+          ? `${reservedTickets.length} տոմս վճարվեց դրամարկղում (բոնուս −${bonusApplied} ֏)`
+          : `${reservedTickets.length} տոմս վճարվեց դրամարկղում`,
       fiscal: {
         orderId: order.id,
         paymentMethod: method,
-        total: fiscalTotal,
+        total: Math.max(0, fiscalTotal),
         lines: fiscalLines,
       },
     };
   } catch (error: unknown) {
+    if (error instanceof Error && error.message === 'BONUS_SPEND_FAILED') {
+      return {
+        success: false,
+        error: 'Բոնուսային միավորները հանել չհաջողվեց',
+      };
+    }
     const stockError = mapStockError(error);
     if (stockError) {
       return { success: false, error: stockError };

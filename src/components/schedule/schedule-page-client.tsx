@@ -49,6 +49,36 @@ interface Screening {
   }>;
 }
 
+const SELECTED_DAY_STORAGE_KEY = 'gocinema-schedule-selected-day';
+const DATE_KEY_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+function readPersistedDayKey(): string | null {
+  if (typeof window === 'undefined') return null;
+  const fromUrl = new URLSearchParams(window.location.search).get('day');
+  if (fromUrl && DATE_KEY_RE.test(fromUrl)) return fromUrl;
+  try {
+    const fromStorage = sessionStorage.getItem(SELECTED_DAY_STORAGE_KEY);
+    if (fromStorage && DATE_KEY_RE.test(fromStorage)) return fromStorage;
+  } catch {
+    // ignore storage errors
+  }
+  return null;
+}
+
+function persistDayKey(dayKey: string) {
+  if (typeof window === 'undefined') return;
+  try {
+    sessionStorage.setItem(SELECTED_DAY_STORAGE_KEY, dayKey);
+  } catch {
+    // ignore storage errors
+  }
+  const url = new URL(window.location.href);
+  if (url.searchParams.get('day') !== dayKey) {
+    url.searchParams.set('day', dayKey);
+    window.history.replaceState(window.history.state, '', url.toString());
+  }
+}
+
 function addDaysToKey(key: string, days: number): string {
   const [y, m, d] = key.split('-').map(Number);
   const date = new Date(Date.UTC(y, m - 1, d + days));
@@ -154,6 +184,11 @@ export default function SchedulePageClient() {
       }));
   }, [screeningsByDate, todayKey]);
 
+  const handleSelectDay = (dayKey: string) => {
+    setSelectedDayKey(dayKey);
+    persistDayKey(dayKey);
+  };
+
   useEffect(() => {
     if (days.length === 0) {
       setSelectedDayKey(null);
@@ -161,6 +196,8 @@ export default function SchedulePageClient() {
     }
     setSelectedDayKey((prev) => {
       if (prev && days.some((d) => d.key === prev)) return prev;
+      const saved = readPersistedDayKey();
+      if (saved && days.some((d) => d.key === saved)) return saved;
       const today = days.find((d) => d.key === todayKey);
       return today?.key ?? days[0].key;
     });
@@ -251,7 +288,7 @@ export default function SchedulePageClient() {
             <ScheduleDayStrip
               days={days}
               selectedKey={selectedDayKey}
-              onSelect={setSelectedDayKey}
+              onSelect={handleSelectDay}
             />
           )}
 
@@ -324,7 +361,7 @@ export default function SchedulePageClient() {
                       <button
                         type="button"
                         onClick={() =>
-                          setSelectedDayKey(nextDayWithScreenings.key)
+                          handleSelectDay(nextDayWithScreenings.key)
                         }
                         className="inline-flex items-center gap-1 rounded-xl bg-red-600 px-4 py-2 text-sm font-semibold text-white hover:bg-red-700"
                       >

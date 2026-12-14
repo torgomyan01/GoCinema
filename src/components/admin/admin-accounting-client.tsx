@@ -57,6 +57,7 @@ import type { TaxStream } from '@/lib/turnover-tax';
 import { EXPENSE_CATEGORY_GROUPS } from '@/lib/expenses';
 import { getStatutoryPaymentInfo } from '@/lib/statutory-payments';
 import MetaAdsImportButton from '@/components/admin/meta-ads-import';
+import BankIncomeReportSection from '@/components/admin/bank-income-report-section';
 
 function toInputDate(date: Date): string {
   const y = date.getFullYear();
@@ -507,6 +508,7 @@ export default function AdminAccountingClient() {
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
+          <BankIncomeReportSection />
           <button
             type="button"
             onClick={() => void handleExportPekXml()}

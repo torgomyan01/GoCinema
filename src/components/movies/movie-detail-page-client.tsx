@@ -13,8 +13,8 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import Image from 'next/image';
 import Link from 'next/link';
+import SmartImage from '@/components/ui/smart-image';
 import { useRouter } from 'next/navigation';
 import { SITE_URL } from '@/utils/consts';
 import { ageRatingClasses, ageRatingDescription } from '@/lib/age-rating';
@@ -155,11 +155,13 @@ export default function MovieDetailPageClient({
       <div className="relative w-full h-[70vh] min-h-[500px] overflow-hidden mt-[60px]">
         {movie.image && (
           <div className="absolute inset-0">
-            <Image
+            <SmartImage
               src={movie.image}
               alt={movie.title}
               fill
+              variant="wide"
               className="object-cover"
+              sizes="100vw"
               priority
             />
             <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/50 to-transparent" />

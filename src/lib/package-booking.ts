@@ -11,6 +11,7 @@ export const PACKAGE_BUFFER_MS = PACKAGE_BUFFER_MINUTES * 60 * 1000;
 export type PackageBookingStatus = 'pending' | 'confirmed' | 'cancelled';
 
 export const PACKAGE_TYPES = [
+  'birthday',
   'private-party',
   'corporate',
   'vip-date',
@@ -20,6 +21,7 @@ export const PACKAGE_TYPES = [
 export type PackageType = (typeof PACKAGE_TYPES)[number];
 
 export const PACKAGE_TYPE_LABELS: Record<string, string> = {
+  birthday: 'Ծննդյան Փաթեթ',
   'private-party': 'Փակ Կինոդիտում',
   corporate: 'Կորպորատիվ / Պրեզենտացիա',
   'vip-date': 'Ռոմանտիկ Ժամադրություն',

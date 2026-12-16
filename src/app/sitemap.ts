@@ -1,7 +1,8 @@
 import { MetadataRoute } from 'next';
 import { headers } from 'next/headers';
-import { getMovies } from '@/app/actions/movies';
+import { getMovies, getPublicMoviesPage } from '@/app/actions/movies';
 import { getScreenings } from '@/app/actions/screenings';
+import { MOVIES_PAGE_SIZE } from '@/lib/movies-query';
 
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const headersList = await headers();
@@ -67,7 +68,26 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     },
   ];
 
-  // Dynamic movie pages
+  // Catalog pagination (/movies?page=N) — only clean pages, no filters
+  let catalogPageUrls: MetadataRoute.Sitemap = [];
+  try {
+    const catalog = await getPublicMoviesPage({
+      page: 1,
+      pageSize: MOVIES_PAGE_SIZE,
+    });
+    for (let p = 2; p <= catalog.totalPages; p++) {
+      catalogPageUrls.push({
+        url: `${baseUrl}/movies?page=${p}`,
+        lastModified: new Date(),
+        changeFrequency: 'daily',
+        priority: 0.7,
+      });
+    }
+  } catch {
+    // ignore
+  }
+
+  // Dynamic movie detail pages
   let movieUrls: MetadataRoute.Sitemap = [];
   try {
     const moviesResult = await getMovies();
@@ -99,5 +119,5 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     // ignore
   }
 
-  return [...staticPages, ...movieUrls, ...screeningUrls];
+  return [...staticPages, ...catalogPageUrls, ...movieUrls, ...screeningUrls];
 }

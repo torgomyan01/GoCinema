@@ -1,4 +1,10 @@
-import { Briefcase, Heart, PartyPopper, type LucideIcon } from 'lucide-react';
+import {
+  Briefcase,
+  Cake,
+  Heart,
+  PartyPopper,
+  type LucideIcon,
+} from 'lucide-react';
 
 export interface PackageItem {
   id: string;
@@ -16,13 +22,32 @@ export interface PackageItem {
 
 export const packages: PackageItem[] = [
   {
+    id: 'birthday',
+    icon: Cake,
+    badge: 'Ծննդյան ակցիա',
+    title: 'Ծննդյան Փաթեթ',
+    subtitle: 'Birthday at the Cinema',
+    description:
+      'Նշեք ծնունդը GoCinema-ում՝ ընկերների հետ միասին դիտեք ընթացիկ սեանսի ֆիլմը և օգտվեք ծննդյան առթիվ հատուկ առաջարկից։ Իդեալական է մանկական և մեծահասակների ծնունդների համար՝ առանց ամբողջ դահլիճը վարձակալելու։',
+    features: [
+      'Ծննդյան խմբով ֆիլմի դիտում ընթացիկ սեանսում',
+      'Ծննդյան ակցիա՝ հյուրասիրություն կինոբարից',
+      'Հարմար սեանսի և ֆիլմի ընտրություն',
+      'Լուսանկարվելու անկյուն և փոքր անակնկալ ծնունդի համար',
+    ],
+    gradient: 'from-amber-500 via-orange-500 to-rose-500',
+    iconBg: 'bg-amber-500/20 text-amber-300',
+    accent: 'text-amber-300',
+    slideImage: '/images/packages/pkg-birthday.png',
+  },
+  {
     id: 'private-party',
     icon: PartyPopper,
     badge: 'Ամենապահանջվածը',
     title: 'Փակ Կինոդիտում',
     subtitle: 'Private Party',
     description:
-      'Տարածքի տրամադրում ծննդյան տոների, երեկույթների կամ ընկերական հավաքույթների համար։ Հաճախորդը վարձակալում է ամբողջ դահլիճը 2–3 ժամով և ինքն է ընտրում ֆիլմը կամ տեսանյութը։',
+      'Ամբողջ դահլիճի վարձակալություն երեկույթների, ընկերական հավաքույթների կամ մեծ խմբերի համար։ Դուք ընտրում եք ֆիլմը կամ սեփական տեսանյութը՝ 2–3 ժամ միայն ձեր հյուրերի համար։',
     features: [
       'Ամբողջ դահլիճը՝ միայն ձեր հյուրերի համար',
       'Ֆիլմի կամ սեփական տեսանյութի ընտրություն',

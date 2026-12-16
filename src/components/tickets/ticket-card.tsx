@@ -12,8 +12,8 @@ import {
   ShoppingCart,
   Share2,
 } from 'lucide-react';
-import Image from 'next/image';
 import Link from 'next/link';
+import SmartImage from '@/components/ui/smart-image';
 import { useRouter } from 'next/navigation';
 import { QRCodeSVG } from 'qrcode.react';
 import { SITE_URL } from '@/utils/consts';
@@ -233,14 +233,16 @@ export default function TicketCard({ ticket, index = 0 }: TicketCardProps) {
         <div className="flex flex-col md:flex-row">
           {/* Movie Image */}
           <div className="relative w-full md:w-52 h-48 md:h-auto overflow-hidden bg-gray-200">
-            <Image
+            <SmartImage
               src={
                 ticket.screening.movie.image ||
                 'https://images.unsplash.com/photo-1489599849927-2ee91cede3ba?w=800'
               }
               alt={ticket.screening.movie.title}
               fill
+              variant="poster"
               className="object-cover"
+              sizes="(max-width: 768px) 100vw, 208px"
             />
             {ticket.qrCode && (
               <div className="absolute top-2 right-2 bg-black/60 text-white rounded-lg px-2 py-1 flex items-center gap-1 text-xs">
@@ -344,11 +346,13 @@ export default function TicketCard({ ticket, index = 0 }: TicketCardProps) {
                             >
                               {item.product.image && (
                                 <div className="relative w-6 h-6 rounded overflow-hidden">
-                                  <Image
+                                  <SmartImage
                                     src={item.product.image}
                                     alt={item.product.name}
                                     fill
+                                    variant="square"
                                     className="object-cover"
+                                    sizes="24px"
                                   />
                                 </div>
                               )}

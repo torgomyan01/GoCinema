@@ -194,8 +194,8 @@
 .pkg-slide-cards {
   flex: 1;
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 1.4cqw;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 1.1cqw;
   min-height: 0;
 }
 
@@ -302,6 +302,10 @@
 @keyframes pkgImgKenBurns {
   0% { transform: scale(1); }
   100% { transform: scale(1.08); }
+}
+
+.pkg-slide-face-front.is-birthday {
+  background: linear-gradient(160deg, #f59e0b 0%, #f43f5e 100%);
 }
 
 .pkg-slide-face-front.is-party {
@@ -421,6 +425,19 @@
   );
 }
 
+.pkg-slide-card-visual.is-birthday::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  background: linear-gradient(
+    180deg,
+    transparent 55%,
+    rgba(245, 158, 11, 0.22) 100%
+  );
+  pointer-events: none;
+}
+
 .pkg-slide-card-visual.is-party::after {
   content: '';
   position: absolute;
@@ -488,6 +505,12 @@
   flex-shrink: 0;
 }
 
+.pkg-slide-card-accent.is-birthday {
+  background: linear-gradient(90deg, #f59e0b, #fb7185, #f43f5e);
+  background-size: 200% 100%;
+  animation: pkgAccentFlow 5s linear infinite;
+}
+
 .pkg-slide-card-accent.is-party {
   background: linear-gradient(90deg, #7c3aed, #db2777, #ec4899);
   background-size: 200% 100%;
@@ -534,6 +557,11 @@
   height: 2.6cqh;
 }
 
+.pkg-slide-icon.is-birthday {
+  background: linear-gradient(135deg, #fef3c7, #ffe4e6);
+  color: #d97706;
+}
+
 .pkg-slide-icon.is-party {
   background: linear-gradient(135deg, #ede9fe, #fce7f3);
   color: #7c3aed;
@@ -567,6 +595,11 @@
   font-size: 1.2cqh;
   font-weight: 700;
   letter-spacing: 0.03em;
+}
+
+.pkg-slide-badge.is-birthday {
+  background: #fef3c7;
+  color: #b45309;
 }
 
 .pkg-slide-badge.is-party {
@@ -647,6 +680,7 @@
   height: 1cqh;
 }
 
+.pkg-slide-check.is-birthday { background: #fef3c7; color: #d97706; }
 .pkg-slide-check.is-party { background: #ede9fe; color: #7c3aed; }
 .pkg-slide-check.is-corporate { background: #dbeafe; color: #2563eb; }
 .pkg-slide-check.is-date { background: #ffe4e6; color: #e11d48; }

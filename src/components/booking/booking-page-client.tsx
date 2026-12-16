@@ -108,7 +108,7 @@ function LoveseatIcon({
     </svg>
   );
 }
-import Image from 'next/image';
+import SmartImage from '@/components/ui/smart-image';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useSession } from 'next-auth/react';
@@ -188,20 +188,17 @@ export default function BookingPageClient({
   const router = useRouter();
   const { data: session } = useSession();
   const [selectedSeats, setSelectedSeats] = useState<number[]>([]);
-  const [seatProducts, setSeatProducts] = useState<
-    Map<number, Map<number, number>>
-  >(new Map()); // seatId -> Map<productId, quantity>
+  /** Պատվերի մակարդակի կինոբար՝ productId → qty (ոչ թե յուրաքանչյուր աթոռի համար) */
+  const [orderProducts, setOrderProducts] = useState<Map<number, number>>(
+    new Map()
+  );
   const [screening, setScreening] = useState<Screening | null>(null);
   const [products, setProducts] = useState<any[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [isCreatingOrder, setIsCreatingOrder] = useState(false);
   const [isReserving, setIsReserving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [productModalOpen, setProductModalOpen] = useState(false);
-  const [currentSeatId, setCurrentSeatId] = useState<number | null>(null);
-  const [currentSeatProducts, setCurrentSeatProducts] = useState<
-    Map<number, number>
-  >(new Map());
+  const [bookingStep, setBookingStep] = useState<'seats' | 'food'>('seats');
   const [summaryExpanded, setSummaryExpanded] = useState(false);
   /** null = կատեգորիաներ, category = համեր, flavor = չափ */
   const [pickerCategory, setPickerCategory] = useState<
@@ -286,61 +283,39 @@ export default function BookingPageClient({
 
   const handleSeatClick = (seatId: number, isOccupied: boolean) => {
     if (isOccupied) return;
+    if (bookingStep !== 'seats') return;
 
-    // If seat is already selected, remove it
-    if (selectedSeats.includes(seatId)) {
-      setSelectedSeats((prev) => prev.filter((id) => id !== seatId));
-      setSeatProducts((prev) => {
-        const newMap = new Map(prev);
-        newMap.delete(seatId);
-        return newMap;
-      });
-    } else {
-      // Open product selection modal for this seat
-      setCurrentSeatId(seatId);
-      setCurrentSeatProducts(seatProducts.get(seatId) || new Map());
-      setPickerCategory(null);
-      setPickerFlavorKey(null);
-      setProductModalOpen(true);
+    setSelectedSeats((prev) =>
+      prev.includes(seatId)
+        ? prev.filter((id) => id !== seatId)
+        : [...prev, seatId]
+    );
+  };
+
+  const goToFoodStep = () => {
+    if (selectedSeats.length === 0) return;
+    setPickerCategory(null);
+    setPickerFlavorKey(null);
+    setSummaryExpanded(false);
+    setError(null);
+    setBookingStep('food');
+  };
+
+  // Եթե աթոռներ չեն մնացել՝ չթողնել կինոբարի քայլում
+  useEffect(() => {
+    if (bookingStep === 'food' && selectedSeats.length === 0) {
+      setBookingStep('seats');
     }
-  };
+  }, [bookingStep, selectedSeats.length]);
 
-  const handleConfirmSeatProducts = () => {
-    if (currentSeatId === null) return;
-
-    // Add seat to selected seats
-    setSelectedSeats((prev) => {
-      if (!prev.includes(currentSeatId)) {
-        return [...prev, currentSeatId];
-      }
-      return prev;
-    });
-
-    // Save products for this seat
-    setSeatProducts((prev) => {
-      const newMap = new Map(prev);
-      newMap.set(currentSeatId, new Map(currentSeatProducts));
-      return newMap;
-    });
-
-    // Close modal
-    setProductModalOpen(false);
-    setCurrentSeatId(null);
-    setCurrentSeatProducts(new Map());
+  const goToSeatsStep = () => {
     setPickerCategory(null);
     setPickerFlavorKey(null);
-  };
-
-  const handleCancelSeatProducts = () => {
-    setProductModalOpen(false);
-    setCurrentSeatId(null);
-    setCurrentSeatProducts(new Map());
-    setPickerCategory(null);
-    setPickerFlavorKey(null);
+    setBookingStep('seats');
   };
 
   const handleProductQuantityChange = (productId: number, delta: number) => {
-    setCurrentSeatProducts((prev) => {
+    setOrderProducts((prev) => {
       const newMap = new Map(prev);
       const currentQty = newMap.get(productId) || 0;
       const newQty = Math.max(0, currentQty + delta);
@@ -352,6 +327,12 @@ export default function BookingPageClient({
       return newMap;
     });
   };
+
+  const buildOrderProductsPayload = () =>
+    Array.from(orderProducts.entries()).map(([productId, quantity]) => ({
+      productId,
+      quantity,
+    }));
 
   type BookingProduct = {
     id: number;
@@ -437,11 +418,11 @@ export default function BookingPageClient({
   const flavorCartQty = useCallback(
     (group: FlavorGroup) => {
       let sum = 0;
-      if (group.small) sum += currentSeatProducts.get(group.small.id) || 0;
-      if (group.large) sum += currentSeatProducts.get(group.large.id) || 0;
+      if (group.small) sum += orderProducts.get(group.small.id) || 0;
+      if (group.large) sum += orderProducts.get(group.large.id) || 0;
       return sum;
     },
-    [currentSeatProducts]
+    [orderProducts]
   );
 
   const categoryCartQty = useCallback(
@@ -450,12 +431,9 @@ export default function BookingPageClient({
         category === 'popcorn'
           ? popcornByCategory.popcorn
           : popcornByCategory.icedTea;
-      return list.reduce(
-        (sum, p) => sum + (currentSeatProducts.get(p.id) || 0),
-        0
-      );
+      return list.reduce((sum, p) => sum + (orderProducts.get(p.id) || 0), 0);
     },
-    [popcornByCategory, currentSeatProducts]
+    [popcornByCategory, orderProducts]
   );
 
   const categoryCoverImage = useCallback(
@@ -472,22 +450,19 @@ export default function BookingPageClient({
   const flavorCoverImage = (group: FlavorGroup) =>
     group.large?.image || group.small?.image || null;
 
-  const getSeatInfo = (seatId: number) => {
-    if (!screening) return null;
-    const seat = screening.hall.seats.find((s) => s.id === seatId);
-    return seat;
-  };
-
   const productsTotal = useMemo(() => {
     let total = 0;
-    seatProducts.forEach((productMap) => {
-      productMap.forEach((qty, productId) => {
-        const product = products.find((p) => p.id === productId);
-        if (product) total += product.price * qty;
-      });
+    orderProducts.forEach((qty, productId) => {
+      const product = products.find((p) => p.id === productId);
+      if (product) total += product.price * qty;
     });
     return total;
-  }, [seatProducts, products]);
+  }, [orderProducts, products]);
+
+  const orderProductsCount = useMemo(
+    () => Array.from(orderProducts.values()).reduce((s, q) => s + q, 0),
+    [orderProducts]
+  );
 
   const totalPrice = useMemo(() => {
     if (!screening) return 0;
@@ -511,23 +486,11 @@ export default function BookingPageClient({
           ? parseInt((session.user as any).id, 10)
           : (session.user as any).id;
 
-      // Convert seatProducts Map to products array with seatId
-      const products: Array<{
-        productId: number;
-        quantity: number;
-        seatId: number;
-      }> = [];
-      seatProducts.forEach((productMap, seatId) => {
-        productMap.forEach((quantity, productId) => {
-          products.push({ productId, quantity, seatId });
-        });
-      });
-
       const result = await createOrder({
         userId,
         screeningId: screening.id,
         seatIds: selectedSeats,
-        products,
+        products: buildOrderProductsPayload(),
       });
 
       if (result.success && 'order' in result && result.order) {
@@ -579,21 +542,10 @@ export default function BookingPageClient({
     setError(null);
 
     try {
-      const productsArr: Array<{
-        productId: number;
-        quantity: number;
-        seatId: number;
-      }> = [];
-      seatProducts.forEach((productMap, seatId) => {
-        productMap.forEach((quantity, productId) => {
-          productsArr.push({ productId, quantity, seatId });
-        });
-      });
-
       const result = await createCounterReservation({
         screeningId: screening.id,
         seatIds: selectedSeats,
-        products: productsArr,
+        products: buildOrderProductsPayload(),
       });
 
       if (result.success) {
@@ -678,11 +630,13 @@ export default function BookingPageClient({
             <div className="flex gap-3 items-center">
               {screening.movie.image && (
                 <div className="relative w-14 h-20 shrink-0 overflow-hidden rounded-lg bg-gray-200">
-                  <Image
+                  <SmartImage
                     src={screening.movie.image}
                     alt={screening.movie.title}
                     fill
+                    variant="poster"
                     className="object-cover"
+                    sizes="56px"
                   />
                 </div>
               )}
@@ -721,15 +675,47 @@ export default function BookingPageClient({
           </div>
         </motion.div>
 
+        {/* Steps */}
+        <div className="mb-4 flex items-center gap-2 text-sm">
+          <button
+            type="button"
+            onClick={goToSeatsStep}
+            className={`rounded-full px-3 py-1 font-semibold transition ${
+              bookingStep === 'seats'
+                ? 'bg-slate-900 text-white'
+                : 'bg-white text-slate-600 ring-1 ring-slate-200 hover:bg-slate-50'
+            }`}
+          >
+            1 · Աթոռներ
+          </button>
+          <span className="text-slate-300">→</span>
+          <button
+            type="button"
+            onClick={() => selectedSeats.length > 0 && goToFoodStep()}
+            disabled={selectedSeats.length === 0}
+            className={`rounded-full px-3 py-1 font-semibold transition disabled:cursor-not-allowed disabled:opacity-40 ${
+              bookingStep === 'food'
+                ? 'bg-slate-900 text-white'
+                : 'bg-white text-slate-600 ring-1 ring-slate-200 hover:bg-slate-50'
+            }`}
+          >
+            2 · Կինոբար
+          </button>
+        </div>
+
         {/* Main layout */}
-        <div className="flex flex-col lg:grid lg:grid-cols-3 gap-4">
-          {/* ── Seat Map ── */}
+        <div className="flex flex-col gap-4 lg:grid lg:grid-cols-3">
+          {/* ── Seat Map / Food ── */}
           <div className="lg:col-span-2">
-            <div className="bg-white rounded-2xl shadow-sm border border-gray-100 overflow-hidden">
-              <div className="px-4 pt-4 pb-2">
+            {bookingStep === 'seats' ? (
+            <div className="overflow-hidden rounded-2xl border border-gray-100 bg-white shadow-sm">
+              <div className="px-4 pb-2 pt-4">
                 <h2 className="text-base font-bold text-gray-900">
                   Ընտրեք նստատեղ
                 </h2>
+                <p className="mt-1 text-xs text-gray-500">
+                  Կարող եք ընտրել մի քանի աթոռ։ Կինոբարը կլինի հաջորդ քայլում։
+                </p>
                 <div className="mt-3">
                   <OutsideFoodNotice />
                 </div>
@@ -915,416 +901,24 @@ export default function BookingPageClient({
                 </div>
               )}
             </div>
-          </div>
-
-          {/* ── Desktop Order Summary ── */}
-          <div className="hidden lg:block lg:col-span-1">
-            <div className="bg-white rounded-2xl shadow-sm border border-gray-100 p-5 sticky top-24">
-              <h2 className="text-lg font-bold text-gray-900 mb-4">
-                Պատվերի ամփոփում
-              </h2>
-
-              {selectedSeats.length > 0 ? (
-                <>
-                  {/* Tickets */}
-                  <div className="space-y-1.5 mb-3">
-                    <p className="text-xs font-semibold text-gray-400 uppercase tracking-wider mb-1">
-                      Տոմսեր
-                    </p>
-                    {selectedSeats.map((seatId) => {
-                      const seat = screening.hall.seats.find(
-                        (s) => s.id === seatId
-                      );
-                      return (
-                        <div
-                          key={seatId}
-                          className="flex justify-between text-sm"
-                        >
-                          <span className="text-gray-600">
-                            Շարք {seat?.row}, {seat?.number}
-                          </span>
-                          <span className="font-medium text-gray-800">
-                            {screening.basePrice} ֏
-                          </span>
-                        </div>
-                      );
-                    })}
-                  </div>
-
-                  {/* Products per seat */}
-                  {seatProducts.size > 0 && (
-                    <div className="space-y-1.5 mb-3">
-                      <p className="text-xs font-semibold text-gray-400 uppercase tracking-wider mb-1">
-                        Կինոբար
-                      </p>
-                      {Array.from(seatProducts.entries()).map(
-                        ([seatId, productMap]) => {
-                          if (productMap.size === 0) return null;
-                          const seat = screening.hall.seats.find(
-                            (s) => s.id === seatId
-                          );
-                          return Array.from(productMap.entries()).map(
-                            ([productId, qty]) => {
-                              const product = products.find(
-                                (p) => p.id === productId
-                              );
-                              if (!product) return null;
-                              return (
-                                <div
-                                  key={`${seatId}-${productId}`}
-                                  className="flex justify-between text-sm"
-                                >
-                                  <span className="text-gray-500 truncate pr-2">
-                                    {product.name}
-                                    <span className="text-gray-400 text-xs ml-1">
-                                      ×{qty} ({seat?.row}
-                                      {seat?.number})
-                                    </span>
-                                  </span>
-                                  <span className="font-medium text-gray-800 shrink-0">
-                                    {(product.price * qty).toFixed(0)} ֏
-                                  </span>
-                                </div>
-                              );
-                            }
-                          );
-                        }
-                      )}
-                    </div>
-                  )}
-
-                  {/* Totals */}
-                  <div className="border-t border-gray-100 pt-3 mb-4 space-y-1.5">
-                    <div className="flex justify-between text-sm text-gray-500">
-                      <span>Տոմսեր ({selectedSeats.length})</span>
-                      <span>
-                        {(selectedSeats.length * screening.basePrice).toFixed(
-                          0
-                        )}{' '}
-                        ֏
-                      </span>
-                    </div>
-                    {productsTotal > 0 && (
-                      <div className="flex justify-between text-sm text-gray-500">
-                        <span>Կինոբար</span>
-                        <span>{productsTotal.toFixed(0)} ֏</span>
-                      </div>
-                    )}
-                    <div className="flex justify-between items-center pt-1.5 border-t border-gray-100">
-                      <span className="font-semibold text-gray-700">
-                        Ընդամենը
-                      </span>
-                      <span className="text-xl font-bold text-gray-900">
-                        {totalPrice.toFixed(0)} ֏
-                      </span>
-                    </div>
-                  </div>
-
-                  <OutsideFoodNotice compact />
-
-                  <button
-                    onClick={handleContinueToCheckout}
-                    disabled={isCreatingOrder || isReserving || !session?.user}
-                    className={`w-full py-3 rounded-xl font-semibold text-white transition-all shadow-md ${
-                      isCreatingOrder || isReserving || !session?.user
-                        ? 'bg-gray-300 cursor-not-allowed'
-                        : 'bg-gradient-to-r from-purple-600 to-pink-600 hover:from-purple-700 hover:to-pink-700 hover:shadow-lg'
-                    }`}
-                  >
-                    {isCreatingOrder ? 'Ստեղծվում է...' : 'Վճարել օնլայն →'}
-                  </button>
-
-                  <button
-                    onClick={openReserveWarning}
-                    disabled={isCreatingOrder || isReserving || !session?.user}
-                    className={`mt-2 w-full py-2.5 rounded-xl font-semibold text-sm transition-all border ${
-                      isCreatingOrder || isReserving || !session?.user
-                        ? 'border-gray-200 text-gray-300 cursor-not-allowed'
-                        : 'border-purple-300 text-purple-700 bg-purple-50 hover:bg-purple-100'
-                    }`}
-                  >
-                    {isReserving
-                      ? 'Ամրագրվում է...'
-                      : 'Ամրագրել, վճարել մուտքի մոտ'}
-                  </button>
-                  <p className="mt-1.5 flex items-start gap-1.5 text-[11px] leading-snug text-violet-700">
-                    <Gift className="mt-0.5 h-3 w-3 shrink-0" />
-                    Բոնուսային միավորները կուտակվում են դրամարկղում վճարելուց
-                    հետո
-                  </p>
-
-                  {error && (
-                    <div className="mt-3 p-2.5 bg-red-50 border border-red-200 rounded-lg text-xs text-red-700 flex items-start gap-1.5">
-                      <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
-                      <span>{error}</span>
-                    </div>
-                  )}
-                  <p className="mt-2 text-xs text-gray-400 text-center leading-relaxed">
-                    Ամրագրելով՝ ընդունում եք{' '}
-                    <Link
-                      href="/refund"
-                      target="_blank"
-                      className="text-red-500 hover:underline"
-                    >
-                      Վերադարձի քաղաքականությունը
-                    </Link>
-                  </p>
-                </>
-              ) : (
-                <div className="text-center py-8 text-gray-400">
-                  <Ticket className="w-10 h-10 mx-auto mb-2 opacity-40" />
-                  <p className="text-sm">Ընտրեք նստատեղ</p>
-                </div>
-              )}
-
-              <Link
-                href={SITE_URL.SCHEDULE}
-                className="mt-4 w-full block text-center text-sm text-gray-400 hover:text-gray-700 transition-colors py-2"
-              >
-                ← Ժամանակացույց
-              </Link>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* ── Mobile Bottom Bar ── */}
-      <div className="lg:hidden fixed bottom-0 left-0 right-0">
-        <AnimatePresence>
-          {selectedSeats.length > 0 && summaryExpanded && (
-            <motion.div
-              initial={{ opacity: 0, y: 20 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: 20 }}
-              className="bg-white border-t border-gray-200 shadow-2xl px-4 pt-3 pb-2 max-h-64 overflow-y-auto"
-            >
-              {/* Tickets */}
-              <p className="text-xs font-semibold text-gray-400 uppercase tracking-wider mb-1.5">
-                Տոմսեր
-              </p>
-              <div className="space-y-1.5 mb-2">
-                {selectedSeats.map((seatId) => {
-                  const seat = screening.hall.seats.find(
-                    (s) => s.id === seatId
-                  );
-                  return (
-                    <div key={seatId} className="flex justify-between text-sm">
-                      <span className="text-gray-600">
-                        Շարք {seat?.row}, {seat?.number}
-                      </span>
-                      <span className="font-medium">
-                        {screening.basePrice} ֏
-                      </span>
-                    </div>
-                  );
-                })}
-              </div>
-
-              {/* Products */}
-              {seatProducts.size > 0 && (
-                <>
-                  <p className="text-xs font-semibold text-gray-400 uppercase tracking-wider mb-1.5 mt-2">
-                    Կինոբար
-                  </p>
-                  <div className="space-y-1.5 mb-2">
-                    {Array.from(seatProducts.entries()).map(
-                      ([seatId, productMap]) =>
-                        Array.from(productMap.entries()).map(
-                          ([productId, qty]) => {
-                            const product = products.find(
-                              (p) => p.id === productId
-                            );
-                            const seat = screening.hall.seats.find(
-                              (s) => s.id === seatId
-                            );
-                            if (!product) return null;
-                            return (
-                              <div
-                                key={`${seatId}-${productId}`}
-                                className="flex justify-between text-sm"
-                              >
-                                <span className="text-gray-500 truncate pr-2">
-                                  {product.name}
-                                  <span className="text-gray-400 text-xs ml-1">
-                                    ×{qty} ({seat?.row}
-                                    {seat?.number})
-                                  </span>
-                                </span>
-                                <span className="font-medium shrink-0">
-                                  {(product.price * qty).toFixed(0)} ֏
-                                </span>
-                              </div>
-                            );
-                          }
-                        )
-                    )}
-                  </div>
-                </>
-              )}
-
-              {/* Sub-totals */}
-              <div className="border-t border-gray-100 pt-2 mt-1 space-y-1">
-                <div className="flex justify-between text-xs text-gray-400">
-                  <span>Տոմսեր ({selectedSeats.length})</span>
-                  <span>
-                    {(selectedSeats.length * screening.basePrice).toFixed(0)} ֏
-                  </span>
-                </div>
-                {productsTotal > 0 && (
-                  <div className="flex justify-between text-xs text-gray-400">
-                    <span>Կինոբար</span>
-                    <span>{productsTotal.toFixed(0)} ֏</span>
-                  </div>
-                )}
-              </div>
-
-              <div className="pt-2">
-                <OutsideFoodNotice compact />
-              </div>
-
-              <p className="text-xs text-gray-400 text-center pt-2 pb-1">
-                Ամրագրելով՝ ընդունում եք{' '}
-                <Link href="/refund" target="_blank" className="text-red-500">
-                  Վերադարձի քաղաքականությունը
-                </Link>
-              </p>
-            </motion.div>
-          )}
-        </AnimatePresence>
-
-        {/* Error banner */}
-        {error && (
-          <div className="bg-red-50 border-t border-red-200 px-4 py-2.5 text-sm text-red-700 flex items-start gap-2">
-            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-            <span>{error}</span>
-          </div>
-        )}
-
-        {/* Bottom action bar */}
-        <div className="bg-white border-t border-gray-200 px-4 py-3 flex items-center gap-3 safe-area-bottom ">
-          {selectedSeats.length > 0 ? (
-            <>
-              {/* Price + toggle */}
-              <button
-                onClick={() => setSummaryExpanded((v) => !v)}
-                className="flex items-center gap-2 flex-1 min-w-0"
-              >
-                <div className="flex items-center justify-center w-8 h-8 bg-purple-100 rounded-full shrink-0">
-                  <Users className="w-4 h-4 text-purple-600" />
-                </div>
-                <div className="text-left min-w-0">
-                  <div className="text-xs text-gray-500 leading-none">
-                    {selectedSeats.length} տոմս
-                    {productsTotal > 0 && (
-                      <span className="ml-1 text-purple-500">+ կինոբար</span>
-                    )}
-                  </div>
-                  <div className="font-bold text-gray-900 text-base leading-tight">
-                    {totalPrice.toFixed(0)} ֏
-                  </div>
-                </div>
-                <div className="ml-1 text-gray-400">
-                  {summaryExpanded ? (
-                    <ChevronDown className="w-4 h-4" />
-                  ) : (
-                    <ChevronUp className="w-4 h-4" />
-                  )}
-                </div>
-              </button>
-
-              {/* Action buttons */}
-              <div className="flex flex-col gap-1.5 shrink-0">
-                <button
-                  onClick={handleContinueToCheckout}
-                  disabled={isCreatingOrder || isReserving || !session?.user}
-                  className={`px-5 py-2.5 rounded-xl font-semibold text-white text-sm transition-all ${
-                    isCreatingOrder || isReserving || !session?.user
-                      ? 'bg-gray-300 cursor-not-allowed'
-                      : 'bg-gradient-to-r from-purple-600 to-pink-600 active:scale-95 shadow-lg shadow-purple-500/30'
-                  }`}
-                >
-                  {isCreatingOrder ? (
-                    <div className="w-5 h-5 border-2 border-white border-t-transparent rounded-full animate-spin mx-auto" />
-                  ) : (
-                    'Վճարել օնլայն →'
-                  )}
-                </button>
-                <button
-                  onClick={openReserveWarning}
-                  disabled={isCreatingOrder || isReserving || !session?.user}
-                  className={`px-5 py-2 rounded-xl font-semibold text-sm transition-all border ${
-                    isCreatingOrder || isReserving || !session?.user
-                      ? 'border-gray-200 text-gray-300 cursor-not-allowed'
-                      : 'border-purple-300 text-purple-700 bg-purple-50 active:scale-95 hover:bg-purple-100'
-                  }`}
-                >
-                  {isReserving ? (
-                    <div className="w-5 h-5 border-2 border-purple-400 border-t-transparent rounded-full animate-spin mx-auto" />
-                  ) : (
-                    'Ամրագրել, վճարել մուտքի մոտ'
-                  )}
-                </button>
-              </div>
-            </>
-          ) : (
-            <div className="flex items-center gap-3 w-full">
-              <div className="flex-1 text-sm text-gray-400 text-center">
-                Ընտրեք նստատեղ
-              </div>
-              <Link
-                href={SITE_URL.SCHEDULE}
-                className="text-sm text-purple-600 font-medium"
-              >
-                ← Ժամանակացույց
-              </Link>
-            </div>
-          )}
-        </div>
-      </div>
-
-      {/* Product Selection Modal */}
-      <AnimatePresence>
-        {productModalOpen && currentSeatId !== null && (
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            className="fixed inset-0 bg-black/60 z-50 flex items-end sm:items-center justify-center"
-            onClick={handleCancelSeatProducts}
-          >
-            <motion.div
-              initial={{ y: '100%', opacity: 0 }}
-              animate={{ y: 0, opacity: 1 }}
-              exit={{ y: '100%', opacity: 0 }}
-              transition={{ type: 'spring', damping: 30, stiffness: 300 }}
-              onClick={(e) => e.stopPropagation()}
-              className="bg-white w-full sm:max-w-2xl sm:rounded-2xl rounded-t-2xl shadow-2xl flex flex-col"
-              style={{ maxHeight: '88dvh' }}
-            >
-              {/* Drag handle (mobile) */}
-              <div className="flex justify-center pt-3 pb-1 sm:hidden">
-                <div className="w-10 h-1 bg-gray-300 rounded-full" />
-              </div>
-
-              {/* Header */}
-              <div className="flex items-center justify-between px-5 py-3 border-b border-gray-100">
+            ) : (
+            <div className="flex max-h-[75vh] flex-col overflow-hidden rounded-2xl border border-gray-100 bg-white shadow-sm lg:max-h-none">
+              <div className="flex items-center justify-between border-b border-gray-100 px-5 py-3">
                 <div>
                   <h2 className="text-base font-bold text-gray-900">Կինոբար</h2>
-                  {getSeatInfo(currentSeatId) && (
-                    <p className="text-xs text-gray-500">
-                      Նստատեղ {getSeatInfo(currentSeatId)!.row}
-                      {getSeatInfo(currentSeatId)!.number}
-                    </p>
-                  )}
+                  <p className="text-xs text-gray-500">
+                    Ընտրեք ուտելիք կամ ըմպելիք ամբողջ պատվերի համար · կամ բաց
+                    թողեք
+                  </p>
                 </div>
                 <button
-                  onClick={handleCancelSeatProducts}
-                  className="w-9 h-9 bg-gray-100 hover:bg-gray-200 rounded-full flex items-center justify-center transition-colors"
+                  type="button"
+                  onClick={goToSeatsStep}
+                  className="rounded-full bg-gray-100 px-3 py-1.5 text-xs font-semibold text-gray-700 hover:bg-gray-200"
                 >
-                  <X className="w-4 h-4 text-gray-600" />
+                  ← Աթոռներ
                 </button>
               </div>
-
               {/* Picker steps */}
               <div className="flex-1 overflow-y-auto px-4 py-3">
                 {/* Քայլ 0՝ կատեգորիաներ + այլ ապրանքներ */}
@@ -1348,11 +942,13 @@ export default function BookingPageClient({
                             >
                               <div className="relative h-24 w-24 shrink-0 bg-amber-100 sm:h-28 sm:w-28">
                                 {categoryCoverImage('popcorn') ? (
-                                  <Image
+                                  <SmartImage
                                     src={categoryCoverImage('popcorn')!}
                                     alt="Պոպկորն"
                                     fill
+                                    variant="square"
                                     className="object-cover"
+                                    sizes="112px"
                                   />
                                 ) : (
                                   <div className="flex h-full w-full items-center justify-center text-amber-700">
@@ -1387,11 +983,13 @@ export default function BookingPageClient({
                             >
                               <div className="relative h-24 w-24 shrink-0 bg-sky-100 sm:h-28 sm:w-28">
                                 {categoryCoverImage('iced_tea') ? (
-                                  <Image
+                                  <SmartImage
                                     src={categoryCoverImage('iced_tea')!}
                                     alt="Սառը թեյ"
                                     fill
+                                    variant="square"
                                     className="object-cover"
+                                    sizes="112px"
                                   />
                                 ) : (
                                   <div className="flex h-full w-full items-center justify-center text-sky-700">
@@ -1427,7 +1025,7 @@ export default function BookingPageClient({
                         <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
                           {otherProducts.map((product) => {
                             const quantity =
-                              currentSeatProducts.get(product.id) || 0;
+                              orderProducts.get(product.id) || 0;
                             return (
                               <div
                                 key={product.id}
@@ -1439,11 +1037,13 @@ export default function BookingPageClient({
                               >
                                 <div className="relative aspect-square bg-gray-100">
                                   {product.image ? (
-                                    <Image
+                                    <SmartImage
                                       src={product.image}
                                       alt={product.name}
                                       fill
+                                      variant="square"
                                       className="object-cover"
+                                      sizes="(max-width: 640px) 45vw, 160px"
                                     />
                                   ) : (
                                     <div className="flex h-full items-center justify-center">
@@ -1559,11 +1159,13 @@ export default function BookingPageClient({
                           >
                             <div className="relative aspect-square bg-gray-100">
                               {cover ? (
-                                <Image
+                                <SmartImage
                                   src={cover}
                                   alt={group.displayName}
                                   fill
+                                  variant="square"
                                   className="object-cover"
+                                  sizes="(max-width: 640px) 45vw, 160px"
                                 />
                               ) : (
                                 <div className="flex h-full items-center justify-center text-gray-300">
@@ -1640,7 +1242,7 @@ export default function BookingPageClient({
                             );
                           }
                           const quantity =
-                            currentSeatProducts.get(product.id) || 0;
+                            orderProducts.get(product.id) || 0;
                           return (
                             <div
                               key={sizeKey}
@@ -1652,11 +1254,13 @@ export default function BookingPageClient({
                             >
                               <div className="relative aspect-square bg-gray-100">
                                 {product.image ? (
-                                  <Image
+                                  <SmartImage
                                     src={product.image}
                                     alt={`${activeFlavorGroup.displayName} — ${label}`}
                                     fill
+                                    variant="square"
                                     className="object-cover"
+                                    sizes="(max-width: 640px) 45vw, 160px"
                                   />
                                 ) : (
                                   <div className="flex h-full flex-col items-center justify-center gap-1 text-gray-300">
@@ -1717,42 +1321,460 @@ export default function BookingPageClient({
                   )}
               </div>
 
-              {/* Footer */}
-              <div className="border-t border-gray-100 px-4 py-4 bg-white">
-                {Array.from(currentSeatProducts.values()).reduce(
-                  (s, q) => s + q,
-                  0
-                ) > 0 && (
-                  <div className="flex justify-between text-sm mb-3">
+              
+              <div className="border-t border-gray-100 bg-white px-4 py-4">
+                {orderProductsCount > 0 && (
+                  <div className="mb-3 flex justify-between text-sm">
                     <span className="text-gray-500">Ընտրված ապրանքներ</span>
                     <span className="font-semibold text-gray-900">
-                      {Array.from(currentSeatProducts.values()).reduce(
-                        (s, q) => s + q,
-                        0
-                      )}{' '}
-                      հատ
+                      {orderProductsCount} հատ · {productsTotal.toFixed(0)} ֏
                     </span>
                   </div>
                 )}
                 <div className="flex gap-3">
                   <button
-                    onClick={handleCancelSeatProducts}
-                    className="flex-1 py-3 bg-gray-100 text-gray-700 rounded-xl font-semibold text-sm hover:bg-gray-200 transition-colors"
+                    type="button"
+                    onClick={() => {
+                      setOrderProducts(new Map());
+                      setPickerCategory(null);
+                      setPickerFlavorKey(null);
+                    }}
+                    className="flex-1 rounded-xl bg-gray-100 py-3 text-sm font-semibold text-gray-700 transition-colors hover:bg-gray-200"
                   >
-                    Բաց թողնել
+                    Մաքրել կինոբարը
                   </button>
                   <button
-                    onClick={handleConfirmSeatProducts}
-                    className="flex-1 py-3 bg-gradient-to-r from-purple-600 to-pink-600 text-white rounded-xl font-semibold text-sm active:scale-95 transition-all shadow-md"
+                    type="button"
+                    onClick={handleContinueToCheckout}
+                    disabled={isCreatingOrder || isReserving || !session?.user}
+                    className={
+                      'flex-1 rounded-xl py-3 text-sm font-semibold text-white shadow-md transition-all ' +
+                      (isCreatingOrder || isReserving || !session?.user
+                        ? 'cursor-not-allowed bg-gray-300'
+                        : 'bg-gradient-to-r from-purple-600 to-pink-600 active:scale-95')
+                    }
                   >
-                    Ավելացնել →
+                    {isCreatingOrder ? 'Ստեղծվում է...' : 'Շարունակել վճարման →'}
                   </button>
                 </div>
+                <p className="mt-2 text-center text-[11px] text-gray-400">
+                  Կարող եք բաց թողնել կինոբարը և անմիջապես վճարել աջից / ներքևից
+                </p>
               </div>
+            </div>
+            )}
+          </div>
+
+          {/* ── Desktop Order Summary ── */}
+          <div className="hidden lg:block lg:col-span-1">
+            <div className="bg-white rounded-2xl shadow-sm border border-gray-100 p-5 sticky top-24">
+              <h2 className="text-lg font-bold text-gray-900 mb-4">
+                Պատվերի ամփոփում
+              </h2>
+
+              {selectedSeats.length > 0 ? (
+                <>
+                  {/* Tickets */}
+                  <div className="space-y-1.5 mb-3">
+                    <p className="text-xs font-semibold text-gray-400 uppercase tracking-wider mb-1">
+                      Տոմսեր
+                    </p>
+                    {selectedSeats.map((seatId) => {
+                      const seat = screening.hall.seats.find(
+                        (s) => s.id === seatId
+                      );
+                      return (
+                        <div
+                          key={seatId}
+                          className="flex justify-between text-sm"
+                        >
+                          <span className="text-gray-600">
+                            Շարք {seat?.row}, {seat?.number}
+                          </span>
+                          <span className="font-medium text-gray-800">
+                            {screening.basePrice} ֏
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  {/* Cinema bar items */}
+                  {orderProducts.size > 0 && (
+                    <div className="mb-3 space-y-1.5">
+                      <p className="mb-1 text-xs font-semibold uppercase tracking-wider text-gray-400">
+                        Կինոբար
+                      </p>
+                      {Array.from(orderProducts.entries()).map(
+                        ([productId, qty]) => {
+                          const product = products.find(
+                            (p) => p.id === productId
+                          );
+                          if (!product) return null;
+                          return (
+                            <div
+                              key={productId}
+                              className="flex justify-between text-sm"
+                            >
+                              <span className="truncate pr-2 text-gray-500">
+                                {product.name}
+                                <span className="ml-1 text-xs text-gray-400">
+                                  ×{qty}
+                                </span>
+                              </span>
+                              <span className="shrink-0 font-medium text-gray-800">
+                                {(product.price * qty).toFixed(0)} ֏
+                              </span>
+                            </div>
+                          );
+                        }
+                      )}
+                    </div>
+                  )}
+
+                  {/* Totals */}
+                  <div className="border-t border-gray-100 pt-3 mb-4 space-y-1.5">
+                    <div className="flex justify-between text-sm text-gray-500">
+                      <span>Տոմսեր ({selectedSeats.length})</span>
+                      <span>
+                        {(selectedSeats.length * screening.basePrice).toFixed(
+                          0
+                        )}{' '}
+                        ֏
+                      </span>
+                    </div>
+                    {productsTotal > 0 && (
+                      <div className="flex justify-between text-sm text-gray-500">
+                        <span>Կինոբար</span>
+                        <span>{productsTotal.toFixed(0)} ֏</span>
+                      </div>
+                    )}
+                    <div className="flex justify-between items-center pt-1.5 border-t border-gray-100">
+                      <span className="font-semibold text-gray-700">
+                        Ընդամենը
+                      </span>
+                      <span className="text-xl font-bold text-gray-900">
+                        {totalPrice.toFixed(0)} ֏
+                      </span>
+                    </div>
+                  </div>
+
+                  <OutsideFoodNotice compact />
+
+                  {bookingStep === 'seats' ? (
+                    <button
+                      type="button"
+                      onClick={goToFoodStep}
+                      disabled={!session?.user}
+                      className={`w-full rounded-xl py-3 font-semibold text-white shadow-md transition-all ${
+                        !session?.user
+                          ? 'cursor-not-allowed bg-gray-300'
+                          : 'bg-gradient-to-r from-purple-600 to-pink-600 hover:from-purple-700 hover:to-pink-700 hover:shadow-lg'
+                      }`}
+                    >
+                      Հաջորդ · Կինոբար →
+                    </button>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        onClick={goToSeatsStep}
+                        className="mb-2 w-full rounded-xl border border-gray-200 bg-white py-2.5 text-sm font-semibold text-gray-700 transition hover:bg-gray-50"
+                      >
+                        ← Վերադառնալ աթոռներին
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleContinueToCheckout}
+                        disabled={
+                          isCreatingOrder || isReserving || !session?.user
+                        }
+                        className={`w-full rounded-xl py-3 font-semibold text-white shadow-md transition-all ${
+                          isCreatingOrder || isReserving || !session?.user
+                            ? 'cursor-not-allowed bg-gray-300'
+                            : 'bg-gradient-to-r from-purple-600 to-pink-600 hover:from-purple-700 hover:to-pink-700 hover:shadow-lg'
+                        }`}
+                      >
+                        {isCreatingOrder
+                          ? 'Ստեղծվում է...'
+                          : 'Վճարել օնլայն →'}
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={openReserveWarning}
+                        disabled={
+                          isCreatingOrder || isReserving || !session?.user
+                        }
+                        className={`mt-2 w-full rounded-xl border py-2.5 text-sm font-semibold transition-all ${
+                          isCreatingOrder || isReserving || !session?.user
+                            ? 'cursor-not-allowed border-gray-200 text-gray-300'
+                            : 'border-purple-300 bg-purple-50 text-purple-700 hover:bg-purple-100'
+                        }`}
+                      >
+                        {isReserving
+                          ? 'Ամրագրվում է...'
+                          : 'Ամրագրել, վճարել մուտքի մոտ'}
+                      </button>
+                      <p className="mt-1.5 flex items-start gap-1.5 text-[11px] leading-snug text-violet-700">
+                        <Gift className="mt-0.5 h-3 w-3 shrink-0" />
+                        Բոնուսային միավորները կուտակվում են դրամարկղում
+                        վճարելուց հետո
+                      </p>
+                    </>
+                  )}
+
+                  {error && (
+                    <div className="mt-3 p-2.5 bg-red-50 border border-red-200 rounded-lg text-xs text-red-700 flex items-start gap-1.5">
+                      <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                      <span>{error}</span>
+                    </div>
+                  )}
+                  <p className="mt-2 text-xs text-gray-400 text-center leading-relaxed">
+                    Ամրագրելով՝ ընդունում եք{' '}
+                    <Link
+                      href="/refund"
+                      target="_blank"
+                      className="text-red-500 hover:underline"
+                    >
+                      Վերադարձի քաղաքականությունը
+                    </Link>
+                  </p>
+                </>
+              ) : (
+                <div className="text-center py-8 text-gray-400">
+                  <Ticket className="w-10 h-10 mx-auto mb-2 opacity-40" />
+                  <p className="text-sm">Ընտրեք նստատեղ</p>
+                </div>
+              )}
+
+              <Link
+                href={SITE_URL.SCHEDULE}
+                className="mt-4 w-full block text-center text-sm text-gray-400 hover:text-gray-700 transition-colors py-2"
+              >
+                ← Ժամանակացույց
+              </Link>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* ── Mobile Bottom Bar ── */}
+      <div className="lg:hidden fixed bottom-0 left-0 right-0">
+        <AnimatePresence>
+          {selectedSeats.length > 0 && summaryExpanded && (
+            <motion.div
+              initial={{ opacity: 0, y: 20 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: 20 }}
+              className="bg-white border-t border-gray-200 shadow-2xl px-4 pt-3 pb-2 max-h-64 overflow-y-auto"
+            >
+              {/* Tickets */}
+              <p className="text-xs font-semibold text-gray-400 uppercase tracking-wider mb-1.5">
+                Տոմսեր
+              </p>
+              <div className="space-y-1.5 mb-2">
+                {selectedSeats.map((seatId) => {
+                  const seat = screening.hall.seats.find(
+                    (s) => s.id === seatId
+                  );
+                  return (
+                    <div key={seatId} className="flex justify-between text-sm">
+                      <span className="text-gray-600">
+                        Շարք {seat?.row}, {seat?.number}
+                      </span>
+                      <span className="font-medium">
+                        {screening.basePrice} ֏
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* Products */}
+              {orderProducts.size > 0 && (
+                <>
+                  <p className="mb-1.5 mt-2 text-xs font-semibold uppercase tracking-wider text-gray-400">
+                    Կինոբար
+                  </p>
+                  <div className="mb-2 space-y-1.5">
+                    {Array.from(orderProducts.entries()).map(
+                      ([productId, qty]) => {
+                        const product = products.find(
+                          (p) => p.id === productId
+                        );
+                        if (!product) return null;
+                        return (
+                          <div
+                            key={productId}
+                            className="flex justify-between text-sm"
+                          >
+                            <span className="truncate pr-2 text-gray-500">
+                              {product.name}
+                              <span className="ml-1 text-xs text-gray-400">
+                                ×{qty}
+                              </span>
+                            </span>
+                            <span className="shrink-0 font-medium">
+                              {(product.price * qty).toFixed(0)} ֏
+                            </span>
+                          </div>
+                        );
+                      }
+                    )}
+                  </div>
+                </>
+              )}
+
+              {/* Sub-totals */}
+              <div className="border-t border-gray-100 pt-2 mt-1 space-y-1">
+                <div className="flex justify-between text-xs text-gray-400">
+                  <span>Տոմսեր ({selectedSeats.length})</span>
+                  <span>
+                    {(selectedSeats.length * screening.basePrice).toFixed(0)} ֏
+                  </span>
+                </div>
+                {productsTotal > 0 && (
+                  <div className="flex justify-between text-xs text-gray-400">
+                    <span>Կինոբար</span>
+                    <span>{productsTotal.toFixed(0)} ֏</span>
+                  </div>
+                )}
+              </div>
+
+              <div className="pt-2">
+                <OutsideFoodNotice compact />
+              </div>
+
+              <p className="text-xs text-gray-400 text-center pt-2 pb-1">
+                Ամրագրելով՝ ընդունում եք{' '}
+                <Link href="/refund" target="_blank" className="text-red-500">
+                  Վերադարձի քաղաքականությունը
+                </Link>
+              </p>
             </motion.div>
-          </motion.div>
+          )}
+        </AnimatePresence>
+
+        {/* Error banner */}
+        {error && (
+          <div className="bg-red-50 border-t border-red-200 px-4 py-2.5 text-sm text-red-700 flex items-start gap-2">
+            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+            <span>{error}</span>
+          </div>
         )}
-      </AnimatePresence>
+
+        {/* Bottom action bar */}
+        <div className="bg-white border-t border-gray-200 px-4 py-3 flex items-center gap-3 safe-area-bottom ">
+          {selectedSeats.length > 0 ? (
+            <>
+              {/* Price + toggle */}
+              <button
+                onClick={() => setSummaryExpanded((v) => !v)}
+                className="flex items-center gap-2 flex-1 min-w-0"
+              >
+                <div className="flex items-center justify-center w-8 h-8 bg-purple-100 rounded-full shrink-0">
+                  <Users className="w-4 h-4 text-purple-600" />
+                </div>
+                <div className="text-left min-w-0">
+                  <div className="text-xs text-gray-500 leading-none">
+                    {selectedSeats.length} տոմս
+                    {productsTotal > 0 && (
+                      <span className="ml-1 text-purple-500">+ կինոբար</span>
+                    )}
+                  </div>
+                  <div className="font-bold text-gray-900 text-base leading-tight">
+                    {totalPrice.toFixed(0)} ֏
+                  </div>
+                </div>
+                <div className="ml-1 text-gray-400">
+                  {summaryExpanded ? (
+                    <ChevronDown className="w-4 h-4" />
+                  ) : (
+                    <ChevronUp className="w-4 h-4" />
+                  )}
+                </div>
+              </button>
+
+              {/* Action buttons */}
+              <div className="flex shrink-0 flex-col gap-1.5">
+                {bookingStep === 'seats' ? (
+                  <button
+                    type="button"
+                    onClick={goToFoodStep}
+                    disabled={!session?.user}
+                    className={`rounded-xl px-5 py-2.5 text-sm font-semibold text-white transition-all ${
+                      !session?.user
+                        ? 'cursor-not-allowed bg-gray-300'
+                        : 'bg-gradient-to-r from-purple-600 to-pink-600 shadow-lg shadow-purple-500/30 active:scale-95'
+                    }`}
+                  >
+                    Հաջորդ · Կինոբար →
+                  </button>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      onClick={handleContinueToCheckout}
+                      disabled={
+                        isCreatingOrder || isReserving || !session?.user
+                      }
+                      className={`rounded-xl px-5 py-2.5 text-sm font-semibold text-white transition-all ${
+                        isCreatingOrder || isReserving || !session?.user
+                          ? 'cursor-not-allowed bg-gray-300'
+                          : 'bg-gradient-to-r from-purple-600 to-pink-600 shadow-lg shadow-purple-500/30 active:scale-95'
+                      }`}
+                    >
+                      {isCreatingOrder ? (
+                        <div className="mx-auto h-5 w-5 animate-spin rounded-full border-2 border-white border-t-transparent" />
+                      ) : (
+                        'Վճարել օնլայն →'
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={openReserveWarning}
+                      disabled={
+                        isCreatingOrder || isReserving || !session?.user
+                      }
+                      className={`rounded-xl border px-5 py-2 text-sm font-semibold transition-all ${
+                        isCreatingOrder || isReserving || !session?.user
+                          ? 'cursor-not-allowed border-gray-200 text-gray-300'
+                          : 'border-purple-300 bg-purple-50 text-purple-700 active:scale-95 hover:bg-purple-100'
+                      }`}
+                    >
+                      {isReserving ? (
+                        <div className="mx-auto h-5 w-5 animate-spin rounded-full border-2 border-purple-400 border-t-transparent" />
+                      ) : (
+                        'Ամրագրել, վճարել մուտքի մոտ'
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={goToSeatsStep}
+                      className="text-center text-xs font-medium text-gray-500"
+                    >
+                      ← Աթոռներ
+                    </button>
+                  </>
+                )}
+              </div>
+            </>
+          ) : (
+            <div className="flex items-center gap-3 w-full">
+              <div className="flex-1 text-sm text-gray-400 text-center">
+                Ընտրեք նստատեղ
+              </div>
+              <Link
+                href={SITE_URL.SCHEDULE}
+                className="text-sm text-purple-600 font-medium"
+              >
+                ← Ժամանակացույց
+              </Link>
+            </div>
+          )}
+        </div>
+      </div>
 
       {/* Ամրագրման նախազգուշացում — վճարել մուտքի մոտ */}
       <AnimatePresence>

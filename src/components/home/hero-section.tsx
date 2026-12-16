@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import Image from 'next/image';
 import Link from 'next/link';
+import SmartImage from '@/components/ui/smart-image';
 import {
   getScreenings,
   type ScreeningListItem,
@@ -176,12 +177,14 @@ function HeroTicketCard({
       <div
         className={`overflow-hidden rounded-3xl bg-neutral-900 ${compact ? 'mb-4' : 'mb-5'}`}
       >
-        <Image
+        <SmartImage
           src={ticket.movie.image || '/images/hero-background.png'}
           alt={ticket.movie.title}
           width={520}
           height={320}
+          variant="wide"
           className={`w-full object-cover opacity-90 ${compact ? 'h-40 sm:h-48' : 'h-56'}`}
+          sizes="(max-width: 640px) 100vw, 520px"
         />
       </div>
 

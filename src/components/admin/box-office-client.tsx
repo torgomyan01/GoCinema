@@ -54,6 +54,7 @@ import {
   birthDateInputMin,
 } from '@/lib/birth-date';
 import { formatDateHy, formatDateKey, formatTimeHy } from '@/lib/format';
+import { thumbUrl } from '@/lib/image-url';
 
 interface ScreeningListItem {
   id: number;
@@ -1209,7 +1210,7 @@ export default function BoxOfficeClient({
                     {movie.image ? (
                       // eslint-disable-next-line @next/next/no-img-element
                       <img
-                        src={movie.image}
+                        src={thumbUrl(movie.image, 80, 120)}
                         alt={movie.title}
                         className="h-full w-full object-cover"
                       />
@@ -1248,7 +1249,7 @@ export default function BoxOfficeClient({
                     {selectedMovie.image ? (
                       // eslint-disable-next-line @next/next/no-img-element
                       <img
-                        src={selectedMovie.image}
+                        src={thumbUrl(selectedMovie.image, 64, 96)}
                         alt={selectedMovie.title}
                         className="h-full w-full object-cover"
                       />

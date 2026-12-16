@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import Image from 'next/image';
 import Link from 'next/link';
+import SmartImage from '@/components/ui/smart-image';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useSession } from 'next-auth/react';
 import { QRCodeSVG } from 'qrcode.react';
@@ -537,11 +538,13 @@ export default function PaymentPageClient({ orderId }: PaymentPageClientProps) {
                         <div className="flex items-center gap-3">
                           {item.product.image && (
                             <div className="relative w-12 h-12 rounded overflow-hidden bg-gray-100">
-                              <Image
+                              <SmartImage
                                 src={item.product.image}
                                 alt={item.product.name}
                                 fill
+                                variant="square"
                                 className="object-cover"
+                                sizes="48px"
                               />
                             </div>
                           )}
@@ -737,14 +740,16 @@ export default function PaymentPageClient({ orderId }: PaymentPageClientProps) {
                 <div className="flex gap-6 mb-6 pb-6 border-b">
                   {order.tickets[0].screening.movie.image && (
                     <div className="relative w-32 h-40 overflow-hidden rounded-lg bg-gray-200">
-                      <Image
+                      <SmartImage
                         src={
                           order.tickets[0].screening.movie.image ||
                           'https://images.unsplash.com/photo-1489599849927-2ee91cede3ba?w=800'
                         }
                         alt={order.tickets[0].screening.movie.title}
                         fill
+                        variant="poster"
                         className="object-cover"
+                        sizes="128px"
                       />
                     </div>
                   )}

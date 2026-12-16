@@ -147,8 +147,16 @@ export function applyMoviesFilters<T extends FilterableMovie>(
 /* UI                                                                  */
 /* ------------------------------------------------------------------ */
 
+export type MovieFilterOptions = {
+  genres: string[];
+  ageRatings: string[];
+  years: number[];
+};
+
 interface MoviesFilterProps {
-  movies: FilterableMovie[];
+  /** @deprecated Prefer filterOptions — kept for backwards compat */
+  movies?: FilterableMovie[];
+  filterOptions?: MovieFilterOptions;
   filters: MoviesFilters;
   onChange: (filters: MoviesFilters) => void;
   resultCount: number;
@@ -207,7 +215,8 @@ function Section({
 }
 
 export default function MoviesFilter({
-  movies,
+  movies = [],
+  filterOptions,
   filters,
   onChange,
   resultCount,
@@ -216,35 +225,32 @@ export default function MoviesFilter({
   const [draft, setDraft] = useState<MoviesFilters>(filters);
 
   const genreOptions = useMemo(() => {
+    if (filterOptions?.genres?.length) return filterOptions.genres;
     const set = new Set<string>();
     movies.forEach((m) => splitGenres(m.genre).forEach((g) => set.add(g)));
     return Array.from(set).sort((a, b) => a.localeCompare(b, 'hy'));
-  }, [movies]);
+  }, [movies, filterOptions]);
 
   const ageOptions = useMemo(() => {
+    if (filterOptions?.ageRatings?.length) return filterOptions.ageRatings;
     const set = new Set<string>();
     movies.forEach((m) => m.ageRating && set.add(m.ageRating));
     return Array.from(set).sort((a, b) => ageNumber(a) - ageNumber(b));
-  }, [movies]);
+  }, [movies, filterOptions]);
 
   const yearOptions = useMemo(() => {
+    if (filterOptions?.years?.length) return filterOptions.years;
     const set = new Set<number>();
     movies.forEach((m) => {
       const y = movieYear(m);
       if (y) set.add(y);
     });
     return Array.from(set).sort((a, b) => b - a);
-  }, [movies]);
+  }, [movies, filterOptions]);
 
   const activeCount = countActiveMovieFilters(filters);
   const draftCount = countActiveMovieFilters(draft);
   const hasAnything = activeCount > 0 || filters.search.trim() !== '';
-
-  const draftMatched = useMemo(
-    () =>
-      applyMoviesFilters(movies, { ...draft, search: filters.search }).length,
-    [movies, draft, filters.search]
-  );
 
   const openModal = () => {
     setDraft(filters);
@@ -573,9 +579,7 @@ export default function MoviesFilter({
                   onClick={applyDraft}
                   className="flex-1 rounded-xl bg-gradient-to-r from-purple-600 to-pink-600 px-4 py-2.5 text-sm font-semibold text-white shadow-md transition-all hover:from-purple-700 hover:to-pink-700"
                 >
-                  {draftMatched > 0
-                    ? `Ցույց տալ ${draftMatched} ֆիլմ`
-                    : 'Ֆիլմեր չկան'}
+                  Կիրառել ֆիլտրը
                 </button>
               </div>
             </motion.div>

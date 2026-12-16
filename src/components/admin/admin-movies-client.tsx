@@ -25,7 +25,7 @@ import {
   Upload,
 } from 'lucide-react';
 import Link from 'next/link';
-import Image from 'next/image';
+import SmartImage from '@/components/ui/smart-image';
 import { Autocomplete, AutocompleteItem } from '@heroui/react';
 import AdminLayout from './admin-layout';
 import FileUpload from './file-upload';
@@ -623,14 +623,16 @@ export default function AdminMoviesClient({ user }: AdminMoviesClientProps) {
                         Արխիվ
                       </span>
                     )}
-                    <Image
+                    <SmartImage
                       src={
                         movie.image ||
                         'https://images.unsplash.com/photo-1489599849927-2ee91cede3ba?w=800'
                       }
                       alt={movie.title}
                       fill
+                      variant="poster"
                       className="object-cover"
+                      sizes="(max-width: 640px) 100vw, 320px"
                     />
                   </div>
 

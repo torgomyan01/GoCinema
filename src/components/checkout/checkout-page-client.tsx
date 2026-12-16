@@ -10,8 +10,8 @@ import {
   ArrowLeft,
   AlertCircle,
 } from 'lucide-react';
-import Image from 'next/image';
 import Link from 'next/link';
+import SmartImage from '@/components/ui/smart-image';
 import { useRouter } from 'next/navigation';
 import { useSession } from 'next-auth/react';
 import { SITE_URL } from '@/utils/consts';
@@ -248,11 +248,13 @@ export default function CheckoutPageClient({
                                 {/* Product image */}
                                 {item.product.image ? (
                                   <div className="relative w-10 h-10 shrink-0 rounded-lg overflow-hidden bg-gray-100">
-                                    <Image
+                                    <SmartImage
                                       src={item.product.image}
                                       alt={item.product.name}
                                       fill
+                                      variant="square"
                                       className="object-cover"
+                                      sizes="40px"
                                     />
                                   </div>
                                 ) : (

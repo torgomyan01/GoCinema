@@ -4,6 +4,7 @@ import { GOCINEMA_LEGAL } from '@/lib/gocinema-legal';
 import './packages-slide.css';
 
 const THEME: Record<string, string> = {
+  birthday: 'is-birthday',
   'private-party': 'is-party',
   corporate: 'is-corporate',
   'vip-date': 'is-date',
@@ -51,7 +52,7 @@ export default function PackagesSlide() {
             {packages.map((pkg) => {
               const theme = THEME[pkg.id] || '';
               const Icon = pkg.icon;
-              const featured = pkg.id === 'private-party';
+              const featured = pkg.id === 'birthday';
 
               return (
                 <div

@@ -14,8 +14,8 @@ import {
   AlertCircle,
   ShoppingCart,
 } from 'lucide-react';
-import Image from 'next/image';
 import Link from 'next/link';
+import SmartImage from '@/components/ui/smart-image';
 import { SITE_URL } from '@/utils/consts';
 import { formatDateHy, formatTimeHy } from '@/lib/format';
 import { getScreeningById } from '@/app/actions/screenings';
@@ -224,14 +224,16 @@ export default function ScreeningDetailPageClient({
               <div className="flex flex-col md:flex-row">
                 {/* Movie Image */}
                 <div className="relative w-full md:w-64 h-96 md:h-auto">
-                  <Image
+                  <SmartImage
                     src={
                       screening.movie.image ||
                       'https://images.unsplash.com/photo-1489599849927-2ee91cede3ba?w=800'
                     }
                     alt={screening.movie.title}
                     fill
+                    variant="poster"
                     className="object-cover"
+                    sizes="(max-width: 768px) 100vw, 256px"
                   />
                 </div>
 
@@ -409,11 +411,13 @@ export default function ScreeningDetailPageClient({
                       <div className="flex items-center gap-3">
                         {product.image && (
                           <div className="relative w-12 h-12 rounded-lg overflow-hidden bg-gray-200 flex-shrink-0">
-                            <Image
+                            <SmartImage
                               src={product.image}
                               alt={product.name}
                               fill
+                              variant="square"
                               className="object-cover"
+                              sizes="48px"
                             />
                           </div>
                         )}

@@ -12,8 +12,8 @@ import {
   ShoppingCart,
   Share2,
 } from 'lucide-react';
-import Image from 'next/image';
 import Link from 'next/link';
+import SmartImage from '@/components/ui/smart-image';
 import { useRouter } from 'next/navigation';
 import { QRCodeSVG } from 'qrcode.react';
 import { SITE_URL } from '@/utils/consts';
@@ -242,14 +242,16 @@ export default function TicketGroupCard({
                 : 'h-36 w-full md:h-auto md:w-40'
             }`}
           >
-            <Image
+            <SmartImage
               src={
                 group.screening.movie.image ||
                 'https://images.unsplash.com/photo-1489599849927-2ee91cede3ba?w=800'
               }
               alt={group.screening.movie.title}
               fill
+              variant="poster"
               className="object-cover"
+              sizes="(max-width: 640px) 100vw, 160px"
             />
           </div>
 

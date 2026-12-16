@@ -2,8 +2,8 @@
 
 import { motion } from 'framer-motion';
 import { Calendar, Clock, Film, Sparkles } from 'lucide-react';
-import Image from 'next/image';
 import Link from 'next/link';
+import SmartImage from '@/components/ui/smart-image';
 import { SITE_URL } from '@/utils/consts';
 
 interface Premiere {
@@ -127,11 +127,13 @@ export default function PremierePageClient({ premieres }: PremierePageClientProp
                     {/* Movie Image */}
                     <div className="relative h-64 md:h-full min-h-[300px] rounded-lg overflow-hidden bg-gray-200">
                       {premiere.movie.image ? (
-                        <Image
+                        <SmartImage
                           src={premiere.movie.image}
                           alt={premiere.movie.title}
                           fill
+                          variant="poster"
                           className="object-cover"
+                          sizes="(max-width: 768px) 100vw, 33vw"
                         />
                       ) : (
                         <div className="w-full h-full flex items-center justify-center bg-gradient-to-br from-purple-400 to-pink-400">

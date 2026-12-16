@@ -27,6 +27,9 @@ const nextConfig = {
     includePaths: [path.join(__dirname, 'src/access/css')],
   },
   images: {
+    // Small thumbs + card widths; large heroes use deviceSizes
+    imageSizes: [48, 64, 76, 96, 128, 160, 256, 320, 384],
+    deviceSizes: [640, 750, 828, 1080, 1200, 1920],
     remotePatterns: [
       {
         hostname: '**',

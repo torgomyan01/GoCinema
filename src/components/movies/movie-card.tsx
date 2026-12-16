@@ -1,9 +1,6 @@
-'use client';
-
-import { motion } from 'framer-motion';
 import { Calendar, Clock, Film, Ticket, Eye } from 'lucide-react';
-import Image from 'next/image';
 import Link from 'next/link';
+import SmartImage from '@/components/ui/smart-image';
 import { SITE_URL } from '@/utils/consts';
 import { ageRatingClasses } from '@/lib/age-rating';
 
@@ -21,7 +18,7 @@ interface MovieCardProps {
   index?: number;
 }
 
-export default function MovieCard({ movie, index = 0 }: MovieCardProps) {
+export default function MovieCard({ movie }: MovieCardProps) {
   const formatDuration = (minutes: number) => {
     const hours = Math.floor(minutes / 60);
     const mins = minutes % 60;
@@ -39,24 +36,19 @@ export default function MovieCard({ movie, index = 0 }: MovieCardProps) {
   const movieUrl = SITE_URL.MOVIE_DETAIL(movie.slug || movie.id);
 
   return (
-    <motion.div
-      initial={{ opacity: 0, y: 30 }}
-      whileInView={{ opacity: 1, y: 0 }}
-      viewport={{ once: true }}
-      transition={{ duration: 0.6, delay: index * 0.1 }}
-      className="h-full"
-    >
+    <div className="h-full">
       <Link href={movieUrl} className="block h-full">
         <article className="group relative flex h-full min-w-0 flex-col overflow-hidden rounded-xl bg-white shadow-md ring-1 ring-gray-100 transition-all duration-300 hover:-translate-y-1.5 hover:shadow-2xl hover:ring-purple-200 sm:rounded-2xl">
           {/* Poster */}
           <div className="relative aspect-2/3 overflow-hidden bg-gray-100">
             {movie.image ? (
-              <Image
+              <SmartImage
                 src={movie.image}
                 alt={movie.title}
                 fill
+                variant="poster"
                 className="object-cover transition-transform duration-700 group-hover:scale-110"
-                sizes="(max-width: 1024px) 50vw, 25vw"
+                sizes="(max-width: 640px) 50vw, (max-width: 1024px) 33vw, 280px"
               />
             ) : (
               <div className="flex h-full w-full items-center justify-center bg-linear-to-br from-purple-100 to-pink-100">
@@ -126,6 +118,6 @@ export default function MovieCard({ movie, index = 0 }: MovieCardProps) {
           </div>
         </article>
       </Link>
-    </motion.div>
+    </div>
   );
 }

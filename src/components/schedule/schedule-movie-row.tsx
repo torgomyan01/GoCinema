@@ -1,8 +1,8 @@
 'use client';
 
 import Link from 'next/link';
-import Image from 'next/image';
 import { Film } from 'lucide-react';
+import SmartImage from '@/components/ui/smart-image';
 import { SITE_URL } from '@/utils/consts';
 import { formatPrice, formatTimeHy } from '@/lib/format';
 import { ageRatingClasses } from '@/lib/age-rating';
@@ -53,10 +53,11 @@ export default function ScheduleMovieRow({
           className="relative h-24 w-16 shrink-0 overflow-hidden rounded-lg bg-gray-100 sm:h-28 sm:w-[4.75rem]"
         >
           {group.image ? (
-            <Image
+            <SmartImage
               src={group.image}
               alt={group.title}
               fill
+              variant="poster"
               className="object-cover"
               sizes="76px"
             />

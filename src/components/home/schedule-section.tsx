@@ -17,8 +17,8 @@ import {
   AlertCircle,
 } from 'lucide-react';
 import Link from 'next/link';
-import Image from 'next/image';
 import { useSession } from 'next-auth/react';
+import SmartImage from '@/components/ui/smart-image';
 import { SITE_URL } from '@/utils/consts';
 import { getScreenings } from '@/app/actions/screenings';
 import { formatPrice, formatDateHy, formatTimeHy, formatWeekdayHy } from '@/lib/format';
@@ -208,11 +208,13 @@ export default function ScheduleSection() {
       >
         {screening.movie?.image && (
           <div className="relative w-full h-20 sm:h-24 mb-2 rounded overflow-hidden">
-            <Image
+            <SmartImage
               src={screening.movie.image}
               alt={screening.movie.title}
               fill
+              variant="wide"
               className="object-cover"
+              sizes="(max-width: 640px) 45vw, 220px"
             />
           </div>
         )}

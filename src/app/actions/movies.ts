@@ -5,6 +5,17 @@ import { revalidatePath } from 'next/cache';
 import { occupiedTicketWhere } from '@/lib/reservation';
 import { requireAdmin } from '@/lib/require-auth';
 import { createMovieRecord } from '@/lib/movie-write';
+import {
+  MOVIES_PAGE_SIZE,
+  buildMoviesWhere,
+  moviesOrderBy,
+  type PublicMovieCard,
+} from '@/lib/movies-query';
+import type {
+  DurationBucket,
+  MovieSort,
+  MoviesFilters,
+} from '@/components/movies/movies-filter';
 
 export interface CreateMovieData {
   title: string;
@@ -53,6 +64,132 @@ export async function getMovies() {
       error: 'Ֆիլմերը բեռնելիս սխալ է տեղի ունեցել',
       movies: [],
     };
+  }
+}
+
+/** Public catalog page — lean fields, server filters + pagination. */
+export async function getPublicMoviesPage(input: {
+  page?: number;
+  pageSize?: number;
+  filters?: Pick<
+    MoviesFilters,
+    'search' | 'genres' | 'ageRatings' | 'durations' | 'years' | 'sort'
+  >;
+  excludeIds?: number[];
+}): Promise<{
+  success: boolean;
+  error?: string;
+  movies: PublicMovieCard[];
+  total: number;
+  page: number;
+  pageSize: number;
+  totalPages: number;
+}> {
+  try {
+    const pageSize = Math.min(
+      48,
+      Math.max(1, input.pageSize ?? MOVIES_PAGE_SIZE)
+    );
+    const page = Math.max(1, input.page ?? 1);
+    const filters = input.filters ?? {
+      search: '',
+      genres: [] as string[],
+      ageRatings: [] as string[],
+      durations: [] as DurationBucket[],
+      years: [] as number[],
+      sort: 'default' as MovieSort,
+    };
+    const where = buildMoviesWhere(filters, input.excludeIds ?? []);
+    const orderBy = moviesOrderBy(filters.sort ?? 'default');
+
+    const total = await prisma.movie.count({ where });
+    const totalPages = Math.max(1, Math.ceil(total / pageSize) || 1);
+    const safePage = Math.min(page, totalPages);
+
+    const movies = await prisma.movie.findMany({
+      where,
+      select: {
+        id: true,
+        title: true,
+        slug: true,
+        image: true,
+        duration: true,
+        genre: true,
+        ageRating: true,
+        rating: true,
+        releaseDate: true,
+      },
+      orderBy,
+      skip: (safePage - 1) * pageSize,
+      take: pageSize,
+    });
+
+    return {
+      success: true,
+      movies,
+      total,
+      page: safePage,
+      pageSize,
+      totalPages,
+    };
+  } catch (error: unknown) {
+    console.error('[Get Public Movies Page] Error:', error);
+    return {
+      success: false,
+      error: 'Ֆիլմերը բեռնելիս սխալ է տեղի ունեցել',
+      movies: [],
+      total: 0,
+      page: 1,
+      pageSize: MOVIES_PAGE_SIZE,
+      totalPages: 1,
+    };
+  }
+}
+
+/** Lightweight facet options for the movies filter UI (no full movie payloads). */
+export async function getMovieFilterOptions(): Promise<{
+  success: boolean;
+  genres: string[];
+  ageRatings: string[];
+  years: number[];
+}> {
+  try {
+    const rows = await prisma.movie.findMany({
+      where: { isActive: true },
+      select: { genre: true, ageRating: true, releaseDate: true },
+    });
+
+    const genres = new Set<string>();
+    const ages = new Set<string>();
+    const years = new Set<number>();
+
+    for (const row of rows) {
+      if (row.genre) {
+        row.genre
+          .split(',')
+          .map((g) => g.trim())
+          .filter(Boolean)
+          .forEach((g) => genres.add(g));
+      }
+      if (row.ageRating) ages.add(row.ageRating);
+      const y = row.releaseDate?.getFullYear?.() ?? 0;
+      if (y > 1900 && y < 2100) years.add(y);
+    }
+
+    const ageNumber = (a: string) => {
+      const n = parseInt(a, 10);
+      return Number.isFinite(n) ? n : 999;
+    };
+
+    return {
+      success: true,
+      genres: Array.from(genres).sort((a, b) => a.localeCompare(b, 'hy')),
+      ageRatings: Array.from(ages).sort((a, b) => ageNumber(a) - ageNumber(b)),
+      years: Array.from(years).sort((a, b) => b - a),
+    };
+  } catch (error: unknown) {
+    console.error('[Get Movie Filter Options] Error:', error);
+    return { success: false, genres: [], ageRatings: [], years: [] };
   }
 }
 

@@ -12,8 +12,8 @@ import {
   AlertCircle,
 } from 'lucide-react';
 import Link from 'next/link';
-import Image from 'next/image';
 import { useSession } from 'next-auth/react';
+import SmartImage from '@/components/ui/smart-image';
 import { SITE_URL } from '@/utils/consts';
 import { formatDateHy, formatTimeHy } from '@/lib/format';
 
@@ -101,14 +101,16 @@ export default function ScheduleDay({ date, screenings }: ScheduleDayProps) {
               {/* Movie Image */}
               {screening.movie && (
                 <div className="relative w-full md:w-48 h-48 md:h-auto overflow-hidden bg-gray-200">
-                  <Image
+                  <SmartImage
                     src={
                       screening.movie.image ||
                       'https://images.unsplash.com/photo-1489599849927-2ee91cede3ba?w=800'
                     }
                     alt={screening.movie.title}
                     fill
+                    variant="poster"
                     className="object-cover"
+                    sizes="(max-width: 768px) 100vw, 192px"
                   />
                 </div>
               )}

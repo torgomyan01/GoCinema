@@ -44,8 +44,17 @@ export default function FileUpload({
     if (!file) return;
 
     // Validate file type
-    const allowedTypes = ['image/jpeg', 'image/jpg', 'image/png', 'image/webp', 'image/gif'];
-    if (!allowedTypes.includes(file.type)) {
+    const allowedTypes = [
+      'image/jpeg',
+      'image/jpg',
+      'image/pjpeg',
+      'image/png',
+      'image/webp',
+      'image/gif',
+    ];
+    const nameExt = (file.name.split('.').pop() || '').toLowerCase();
+    const allowedExts = ['jpg', 'jpeg', 'jfif', 'png', 'webp', 'gif'];
+    if (!allowedTypes.includes(file.type) && !allowedExts.includes(nameExt)) {
       setError('Միայն նկարների ֆայլեր են թույլատրված (JPEG, PNG, WebP, GIF)');
       return;
     }

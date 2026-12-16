@@ -7,7 +7,7 @@ import { motion } from 'framer-motion';
 import { AlertCircle, Film, ArrowRight } from 'lucide-react';
 import Link from 'next/link';
 import MovieCard from '@/components/movies/movie-card';
-import { getMovies } from '@/app/actions/movies';
+import { getUpcomingScreeningMovies } from '@/app/actions/screenings';
 import { SITE_URL } from '@/utils/consts';
 
 interface Movie {
@@ -17,6 +17,7 @@ interface Movie {
   image?: string | null;
   duration: number;
   genre?: string | null;
+  ageRating?: string | null;
   releaseDate: Date | string;
   isActive?: boolean;
 }
@@ -31,12 +32,10 @@ export default function MoviesSection() {
       setLoading(true);
       setError(null);
       try {
-        const result = await getMovies();
+        // Միայն այն ֆիլմերը, որոնք ունեն առաջիկա ցուցադրություն
+        const result = await getUpcomingScreeningMovies(24);
         if (result.success && result.movies) {
-          const activeMovies = (result.movies as Movie[]).filter(
-            (movie) => movie.isActive !== false
-          );
-          setMovies(activeMovies);
+          setMovies(result.movies as Movie[]);
         } else {
           setError(result.error || 'Ֆիլմերը բեռնելիս սխալ է տեղի ունեցել');
         }
@@ -104,7 +103,7 @@ export default function MoviesSection() {
           <div className="text-center py-16 rounded-3xl bg-white/5 border border-white/10">
             <AlertCircle className="w-14 h-14 text-neutral-500 mx-auto mb-4" />
             <p className="text-xl text-neutral-300">
-              {error || 'Ֆիլմեր չեն գտնվել'}
+              {error || 'Առաջիկա ցուցադրություն ունեցող ֆիլմեր չկան'}
             </p>
           </div>
         ) : (

@@ -2,6 +2,7 @@ import { randomBytes } from 'crypto';
 import { mkdir, writeFile } from 'fs/promises';
 import { existsSync } from 'fs';
 import { join } from 'path';
+import { compressImageBuffer } from '@/lib/compress-image';
 
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 
@@ -11,24 +12,29 @@ const EXT_BY_MIME: Record<string, string> = {
   'image/png': 'png',
   'image/webp': 'webp',
   'image/gif': 'gif',
+  'image/pjpeg': 'jpg',
 };
 
 export async function saveImageBuffer(
   buffer: Buffer,
-  ext: string
+  _ext?: string
 ): Promise<string> {
   const uploadDir = join(process.cwd(), 'uploads');
   if (!existsSync(uploadDir)) {
     await mkdir(uploadDir, { recursive: true });
   }
-  const filename = `${Date.now()}-${randomBytes(8).toString('hex')}.${ext}`;
-  await writeFile(join(uploadDir, filename), buffer);
+
+  const compressed = await compressImageBuffer(buffer);
+  const filename = `${Date.now()}-${randomBytes(8).toString('hex')}.${compressed.ext}`;
+  await writeFile(join(uploadDir, filename), compressed.buffer);
   return `/api/files/${filename}`;
 }
 
 function mimeFromExt(ext: string): string | null {
   const normalized = ext.toLowerCase().replace(/^\./, '');
-  if (normalized === 'jpg' || normalized === 'jpeg') return 'image/jpeg';
+  if (normalized === 'jpg' || normalized === 'jpeg' || normalized === 'jfif') {
+    return 'image/jpeg';
+  }
   if (normalized === 'png') return 'image/png';
   if (normalized === 'webp') return 'image/webp';
   if (normalized === 'gif') return 'image/gif';

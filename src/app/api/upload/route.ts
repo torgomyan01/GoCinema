@@ -3,6 +3,22 @@ import { writeFile, mkdir } from 'fs/promises';
 import { join } from 'path';
 import { existsSync } from 'fs';
 import { requireStaff } from '@/lib/require-auth';
+import { saveImageFile } from '@/lib/save-image-upload';
+
+const IMAGE_TYPES = [
+  'image/jpeg',
+  'image/jpg',
+  'image/png',
+  'image/webp',
+  'image/gif',
+];
+const IMAGE_EXTS = ['jpg', 'jpeg', 'jfif', 'png', 'webp', 'gif'];
+const DOCUMENT_TYPES = [
+  ...IMAGE_TYPES,
+  'application/pdf',
+  'application/msword',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+];
 
 export async function POST(request: NextRequest) {
   try {
@@ -21,23 +37,10 @@ export async function POST(request: NextRequest) {
     }
 
     const kind = String(formData.get('kind') || 'image');
-    const imageTypes = [
-      'image/jpeg',
-      'image/jpg',
-      'image/png',
-      'image/webp',
-      'image/gif',
-    ];
-    const documentTypes = [
-      ...imageTypes,
-      'application/pdf',
-      'application/msword',
-      'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-    ];
     const allowedExts =
       kind === 'document'
-        ? ['jpg', 'jpeg', 'png', 'webp', 'gif', 'pdf', 'doc', 'docx']
-        : ['jpg', 'jpeg', 'png', 'webp', 'gif'];
+        ? [...IMAGE_EXTS, 'pdf', 'doc', 'docx']
+        : IMAGE_EXTS;
     const fileExtension = (file.name.split('.').pop() || '').toLowerCase();
     if (!allowedExts.includes(fileExtension)) {
       return NextResponse.json(
@@ -46,10 +49,9 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const allowedTypes = kind === 'document' ? documentTypes : imageTypes;
+    const allowedTypes = kind === 'document' ? DOCUMENT_TYPES : IMAGE_TYPES;
     const typeOk =
-      allowedTypes.includes(file.type) ||
-      (kind === 'document' && !file.type);
+      allowedTypes.includes(file.type) || (kind === 'document' && !file.type);
     if (!typeOk) {
       return NextResponse.json(
         {
@@ -75,10 +77,28 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    const isImage =
+      IMAGE_TYPES.includes(file.type) || IMAGE_EXTS.includes(fileExtension);
+
+    // All images (admin + agent paths via this API) are compressed to WebP
+    if (isImage) {
+      const saved = await saveImageFile(file);
+      if ('error' in saved) {
+        return NextResponse.json({ error: saved.error }, { status: 400 });
+      }
+      const filename = saved.url.replace('/api/files/', '');
+      return NextResponse.json({
+        success: true,
+        url: saved.url,
+        filename,
+        originalName: file.name,
+      });
+    }
+
+    // Non-image documents (PDF / Word) — store as-is
     const bytes = await file.arrayBuffer();
     const buffer = Buffer.from(bytes);
 
-    // Save to /uploads at the project root (outside public/)
     const uploadDir = join(process.cwd(), 'uploads');
     if (!existsSync(uploadDir)) {
       await mkdir(uploadDir, { recursive: true });
@@ -87,20 +107,15 @@ export async function POST(request: NextRequest) {
     const timestamp = Date.now();
     const randomString = Math.random().toString(36).substring(2, 15);
     const filename = `${timestamp}-${randomString}.${fileExtension}`;
-    const filepath = join(uploadDir, filename);
-
-    await writeFile(filepath, buffer);
-
-    // Served via /api/files/[filename]
-    const fileUrl = `/api/files/${filename}`;
+    await writeFile(join(uploadDir, filename), buffer);
 
     return NextResponse.json({
       success: true,
-      url: fileUrl,
-      filename: filename,
+      url: `/api/files/${filename}`,
+      filename,
       originalName: file.name,
     });
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error('[Upload API] Error:', error);
     return NextResponse.json(
       { error: 'Ֆայլի ներբեռնումը ձախողվեց' },

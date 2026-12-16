@@ -458,12 +458,15 @@ export async function deleteScreening(id: number) {
   }
 }
 
-/** Առաջիկա ցուցադրության ենթակա ֆիլմերը՝ ամենամոտ սեանսի ժամով (հերոյի համար) */
-export async function getUpcomingScreeningMovies(limit = 5) {
+/** Առաջիկա ցուցադրություն ունեցող ֆիլմերը՝ ամենամոտ սեանսի ժամով */
+export async function getUpcomingScreeningMovies(limit = 20) {
   try {
     const now = new Date();
     const screenings = await prisma.screening.findMany({
-      where: { startTime: { gte: now } },
+      where: {
+        startTime: { gte: now },
+        movie: { isActive: true },
+      },
       include: {
         movie: {
           select: {
@@ -472,6 +475,10 @@ export async function getUpcomingScreeningMovies(limit = 5) {
             image: true,
             slug: true,
             ageRating: true,
+            duration: true,
+            genre: true,
+            releaseDate: true,
+            isActive: true,
           },
         },
       },
@@ -485,6 +492,10 @@ export async function getUpcomingScreeningMovies(limit = 5) {
       image: string | null;
       slug: string | null;
       ageRating: string | null;
+      duration: number;
+      genre: string | null;
+      releaseDate: Date;
+      isActive: boolean;
       nextStart: Date;
     }> = [];
 
@@ -497,6 +508,10 @@ export async function getUpcomingScreeningMovies(limit = 5) {
         image: s.movie.image,
         slug: s.movie.slug,
         ageRating: s.movie.ageRating,
+        duration: s.movie.duration,
+        genre: s.movie.genre,
+        releaseDate: s.movie.releaseDate,
+        isActive: s.movie.isActive,
         nextStart: s.startTime,
       });
       if (movies.length >= limit) break;

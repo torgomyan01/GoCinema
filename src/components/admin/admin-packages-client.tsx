@@ -33,6 +33,7 @@ import {
 } from '@/lib/package-booking';
 import PackageDatePicker from './package-date-picker';
 import SecretSantaManager from './secret-santa-manager';
+import CleanTimeInput from '@/components/ui/clean-time-input';
 
 type StatusFilter = 'all' | 'pending' | 'confirmed' | 'cancelled';
 
@@ -559,28 +560,23 @@ export default function AdminPackagesClient() {
               <div className="grid grid-cols-2 gap-4">
                 <div>
                   <label className="mb-1 block text-xs font-semibold text-gray-600">
-                    Սկիզբ *
+                    Սկիզբ * <span className="font-normal text-gray-400">(24ժ)</span>
                   </label>
-                  <input
-                    type="time"
+                  <CleanTimeInput
                     value={form.startClock}
-                    onChange={(e) =>
-                      setForm((f) => ({ ...f, startClock: e.target.value }))
+                    onChange={(startClock) =>
+                      setForm((f) => ({ ...f, startClock }))
                     }
-                    className="w-full rounded-lg border border-gray-200 px-3 py-2 text-sm focus:border-fuchsia-500 focus:outline-none"
                   />
                 </div>
                 <div>
                   <label className="mb-1 block text-xs font-semibold text-gray-600">
-                    Հավանական ավարտ *
+                    Հավանական ավարտ *{' '}
+                    <span className="font-normal text-gray-400">(24ժ)</span>
                   </label>
-                  <input
-                    type="time"
+                  <CleanTimeInput
                     value={form.endClock}
-                    onChange={(e) =>
-                      setForm((f) => ({ ...f, endClock: e.target.value }))
-                    }
-                    className="w-full rounded-lg border border-gray-200 px-3 py-2 text-sm focus:border-fuchsia-500 focus:outline-none"
+                    onChange={(endClock) => setForm((f) => ({ ...f, endClock }))}
                   />
                 </div>
               </div>

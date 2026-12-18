@@ -8,6 +8,7 @@ const THEME: Record<string, string> = {
   'private-party': 'is-party',
   corporate: 'is-corporate',
   'vip-date': 'is-date',
+  'secret-santa': 'is-party',
 };
 
 export default function PackagesSlide() {

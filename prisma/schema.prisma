@@ -586,7 +586,7 @@ model Premiere {
 
 model PackageBooking {
   id            Int      @id @default(autoincrement())
-  packageType   String   @db.VarChar(50) // private-party, corporate, vip-date, other
+  packageType   String   @db.VarChar(50) // private-party, corporate, vip-date, secret-santa, other
   customerName  String   @db.VarChar(255)
   customerPhone String   @db.VarChar(50)
   guestsCount   Int? // հյուրերի քանակ
@@ -600,11 +600,46 @@ model PackageBooking {
   createdAt     DateTime @default(now())
   updatedAt     DateTime @updatedAt
 
+  secretSanta   SecretSantaEvent?
+
   @@index([startTime])
   @@index([status])
   @@index([packageType])
   @@index([createdById])
   @@map("package_bookings")
+}
+
+/// Secret Santa խաղ՝ կապված փաթեթի պատվերի հետ
+model SecretSantaEvent {
+  id           Int      @id @default(autoincrement())
+  bookingId    Int      @unique
+  title        String   @default("Secret Santa") @db.VarChar(255)
+  /// Հաճախորդի լրացման հղում
+  editToken    String   @unique @db.VarChar(48)
+  /// Պրոյեկտորի սլայդերի հղում
+  slideToken   String   @unique @db.VarChar(48)
+  /// Պուլտով կառավարվող ընթացիկ սլայդ (0-based)
+  currentIndex Int      @default(0)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  booking PackageBooking    @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  pairs   SecretSantaPair[]
+
+  @@map("secret_santa_events")
+}
+
+model SecretSantaPair {
+  id           Int    @id @default(autoincrement())
+  eventId      Int
+  giverName    String @db.VarChar(120)
+  receiverName String @db.VarChar(120)
+  sortOrder    Int    @default(0)
+
+  event SecretSantaEvent @relation(fields: [eventId], references: [id], onDelete: Cascade)
+
+  @@index([eventId, sortOrder])
+  @@map("secret_santa_pairs")
 }
 
 // ============================================

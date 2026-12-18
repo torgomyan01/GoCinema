@@ -15,6 +15,7 @@ export const PACKAGE_TYPES = [
   'private-party',
   'corporate',
   'vip-date',
+  'secret-santa',
   'other',
 ] as const;
 
@@ -25,6 +26,7 @@ export const PACKAGE_TYPE_LABELS: Record<string, string> = {
   'private-party': 'Փակ Կինոդիտում',
   corporate: 'Կորպորատիվ / Պրեզենտացիա',
   'vip-date': 'Ռոմանտիկ Ժամադրություն',
+  'secret-santa': 'Secret Santa',
   other: 'Այլ',
 };
 

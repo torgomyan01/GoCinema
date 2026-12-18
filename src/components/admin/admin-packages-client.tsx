@@ -14,6 +14,7 @@ import {
   Banknote,
   AlertCircle,
   Ban,
+  Gift,
 } from 'lucide-react';
 import {
   getPackageBookings,
@@ -31,6 +32,7 @@ import {
   type PackageBookingRow,
 } from '@/lib/package-booking';
 import PackageDatePicker from './package-date-picker';
+import SecretSantaManager from './secret-santa-manager';
 
 type StatusFilter = 'all' | 'pending' | 'confirmed' | 'cancelled';
 
@@ -113,6 +115,9 @@ export default function AdminPackagesClient() {
   const [formError, setFormError] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const [busyId, setBusyId] = useState<number | null>(null);
+  const [secretSantaBookingId, setSecretSantaBookingId] = useState<
+    number | null
+  >(null);
 
   const loadBookings = useCallback(async () => {
     setIsLoading(true);
@@ -426,6 +431,14 @@ export default function AdminPackagesClient() {
                         <div className="flex items-center justify-end gap-1.5">
                           <button
                             type="button"
+                            onClick={() => setSecretSantaBookingId(b.id)}
+                            className="rounded-md p-1.5 text-emerald-600 hover:bg-emerald-50 hover:text-emerald-800"
+                            title="Secret Santa"
+                          >
+                            <Gift className="h-4 w-4" />
+                          </button>
+                          <button
+                            type="button"
                             onClick={() => openEdit(b)}
                             className="rounded-md p-1.5 text-gray-500 hover:bg-gray-100 hover:text-gray-800"
                             title="Խմբագրել"
@@ -674,6 +687,14 @@ export default function AdminPackagesClient() {
             </div>
           </div>
         </div>
+      )}
+
+      {secretSantaBookingId != null && (
+        <SecretSantaManager
+          bookingId={secretSantaBookingId}
+          open
+          onClose={() => setSecretSantaBookingId(null)}
+        />
       )}
       </div>
     </div>

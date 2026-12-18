@@ -1,6 +1,7 @@
 import {
   Briefcase,
   Cake,
+  Gift,
   Heart,
   PartyPopper,
   type LucideIcon,
@@ -95,5 +96,24 @@ export const packages: PackageItem[] = [
     iconBg: 'bg-rose-500/20 text-rose-300',
     accent: 'text-rose-300',
     slideImage: '/images/packages/pkg-vip-date.png',
+  },
+  {
+    id: 'secret-santa',
+    icon: Gift,
+    badge: 'Ձմեռային խաղ',
+    title: 'Secret Santa',
+    subtitle: 'Movie + Gift Exchange',
+    description:
+      'Դիտեք ֆիլմը ընկերների հետ, հետո խաղացեք Secret Santa՝ պրոյեկտորի վրա անունները հերթով կանչվում են, և ամեն մեկը նվեր է տալիս իր զույգին։',
+    features: [
+      'Ֆիլմի դիտում խմբով',
+      'Secret Santa զույգերի ցանկ և սլայդեր',
+      'Պրոյեկտորի 21:9 ցուցադրում',
+      'Հղում՝ ցանկը լրացնելու համար',
+    ],
+    gradient: 'from-emerald-700 via-teal-700 to-cyan-800',
+    iconBg: 'bg-emerald-500/20 text-emerald-300',
+    accent: 'text-emerald-300',
+    slideImage: '/images/packages/pkg-private-party.png',
   },
 ];

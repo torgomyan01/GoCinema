@@ -16,6 +16,14 @@ function voiceId(): string {
   );
 }
 
+/** Secret Santa սլայդեր՝ աղջկա ձայն (Lily). Կարելի է փոխել env-ով։ */
+export function secretSantaVoiceId(): string {
+  return (
+    (process.env.ELEVENLABS_SECRET_SANTA_VOICE_ID || '').trim() ||
+    'pFZP5JQG7iQjIQuC4Bku'
+  );
+}
+
 function modelId(): string {
   return 'eleven_v3';
 }
@@ -68,19 +76,23 @@ async function elevenFetch(path: string, init: RequestInit): Promise<Response> {
 }
 
 export async function elevenLabsTextToSpeech(
-  text: string
+  text: string,
+  options?: { voiceId?: string }
 ): Promise<{ mime: string; bytes: Buffer }> {
   const body = ttsPayload(text);
+  const id = (options?.voiceId || '').trim() || voiceId();
 
   const res = await elevenFetch(
-    `/v1/text-to-speech/${voiceId()}?output_format=mp3_44100_128`, {
-    method: 'POST',
-    headers: {
-      Accept: 'audio/mpeg',
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify(body),
-  });
+    `/v1/text-to-speech/${id}?output_format=mp3_44100_128`,
+    {
+      method: 'POST',
+      headers: {
+        Accept: 'audio/mpeg',
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(body),
+    }
+  );
 
   if (!res.ok) {
     const detail = await res.text().catch(() => '');

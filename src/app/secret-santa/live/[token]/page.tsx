@@ -25,7 +25,7 @@ export default async function SecretSantaLivePage({
     <>
       <style>{`
         html, body {
-          background: #050705 !important;
+          background: #000000 !important;
           overflow: hidden;
         }
       `}</style>

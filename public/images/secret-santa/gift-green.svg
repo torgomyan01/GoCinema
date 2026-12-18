@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 140" fill="none">
+  <defs>
+    <linearGradient id="gg-box" x1="20" y1="48" x2="100" y2="128" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#2F8A64"/>
+      <stop offset="1" stop-color="#1A5C42"/>
+    </linearGradient>
+    <linearGradient id="gg-lid" x1="18" y1="42" x2="102" y2="62" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#3FA978"/>
+      <stop offset="1" stop-color="#247A55"/>
+    </linearGradient>
+    <linearGradient id="gg-rib" x1="0" y1="0" x2="1" y2="1">
+      <stop stop-color="#F0D78A"/>
+      <stop offset="0.5" stop-color="#D4A84A"/>
+      <stop offset="1" stop-color="#B8862E"/>
+    </linearGradient>
+    <linearGradient id="gg-bow" x1="40" y1="8" x2="80" y2="48" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#F5E2A8"/>
+      <stop offset="1" stop-color="#C4922A"/>
+    </linearGradient>
+    <filter id="gg-soft" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="4" stdDeviation="3" flood-color="#143328" flood-opacity="0.18"/>
+    </filter>
+  </defs>
+  <g filter="url(#gg-soft)">
+    <rect x="22" y="52" width="76" height="68" rx="6" fill="url(#gg-box)"/>
+    <rect x="22" y="52" width="76" height="68" rx="6" fill="#fff" fill-opacity="0.06"/>
+    <rect x="18" y="42" width="84" height="18" rx="5" fill="url(#gg-lid)"/>
+    <rect x="54" y="42" width="12" height="78" rx="3" fill="url(#gg-rib)"/>
+    <rect x="22" y="72" width="76" height="12" rx="3" fill="url(#gg-rib)"/>
+    <path d="M60 18c-10 0-18 8-18 14 0 8 10 14 18 18 8-4 18-10 18-18 0-6-8-14-18-14Z" fill="url(#gg-bow)"/>
+    <path d="M42 32c-8 2-16 10-14 16 3 8 14 8 20 4-2-6-4-14-6-20Z" fill="url(#gg-bow)" opacity="0.95"/>
+    <path d="M78 32c8 2 16 10 14 16-3 8-14 8-20 4 2-6 4-14 6-20Z" fill="url(#gg-bow)" opacity="0.95"/>
+    <circle cx="60" cy="40" r="7" fill="#E8C978"/>
+    <circle cx="60" cy="40" r="3.5" fill="#F7E9B8"/>
+    <path d="M48 48c4 6 8 10 12 10s8-4 12-10" stroke="#B8862E" stroke-width="3" stroke-linecap="round" opacity="0.55"/>
+  </g>
+</svg>

@@ -16,18 +16,22 @@ interface SecretSantaLiveClientProps {
   initialIndex: number;
 }
 
+const BG_MUSIC_SRC = '/audio/secret-santa-bg.mp3';
+const BG_VOLUME = 0.16;
+const BG_DUCK_VOLUME = 0.06;
+
 function pairKey(pair: Pair) {
   return `${pair.giverName.trim()}→${pair.receiverName.trim()}`;
 }
 
-async function fetchAnnounceUrl(
+async function fetchAnnounceBuffer(
   slideToken: string,
   pair: Pair,
-  cache: Map<string, string>
-): Promise<string> {
+  cache: Map<string, ArrayBuffer>
+): Promise<ArrayBuffer> {
   const key = pairKey(pair);
   const hit = cache.get(key);
-  if (hit) return hit;
+  if (hit) return hit.slice(0);
 
   const res = await fetch('/api/secret-santa/announce', {
     method: 'POST',
@@ -42,10 +46,9 @@ async function fetchAnnounceUrl(
     const detail = await res.text().catch(() => '');
     throw new Error(detail || `Announce failed (${res.status})`);
   }
-  const blob = await res.blob();
-  const url = URL.createObjectURL(blob);
-  cache.set(key, url);
-  return url;
+  const buffer = await res.arrayBuffer();
+  cache.set(key, buffer);
+  return buffer.slice(0);
 }
 
 function SnowflakeIcon({ className }: { className?: string }) {
@@ -80,94 +83,203 @@ export default function SecretSantaLiveClient({
   );
   const [phase, setPhase] = useState<'in' | 'out'>('in');
   const [direction, setDirection] = useState<1 | -1>(1);
-  const [muted, setMuted] = useState(false);
-  /** Մեկ սեղմում՝ HTML audio-ն թույլատրելու համար */
   const [audioUnlocked, setAudioUnlocked] = useState(false);
   const [audioBusy, setAudioBusy] = useState(false);
   const [audioError, setAudioError] = useState<string | null>(null);
 
   const announceSeqRef = useRef(0);
-  const audioCacheRef = useRef<Map<string, string>>(new Map());
-  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const announceCacheRef = useRef<Map<string, ArrayBuffer>>(new Map());
+  const voiceBufferRef = useRef<Map<string, AudioBuffer>>(new Map());
+  const audioCtxRef = useRef<AudioContext | null>(null);
+  const musicBufferRef = useRef<AudioBuffer | null>(null);
+  const musicSourceRef = useRef<AudioBufferSourceNode | null>(null);
+  const musicGainRef = useRef<GainNode | null>(null);
+  const voiceSourceRef = useRef<AudioBufferSourceNode | null>(null);
+  const audioUnlockedRef = useRef(false);
+  const startingRef = useRef(false);
 
   const total = pairs.length;
   const current = pairs[index] ?? null;
   const progress = total > 0 ? ((index + 1) / total) * 100 : 0;
 
-  const stopAnnounce = useCallback(() => {
-    const audio = audioRef.current;
-    if (!audio) return;
-    audio.pause();
-    audio.removeAttribute('src');
-    audio.load();
+  const getAudioContext = useCallback(() => {
+    if (!audioCtxRef.current) {
+      audioCtxRef.current = new AudioContext();
+    }
+    return audioCtxRef.current;
   }, []);
 
+  const setMusicVolume = useCallback((volume: number) => {
+    const gain = musicGainRef.current;
+    const ctx = audioCtxRef.current;
+    if (!gain || !ctx) return;
+    gain.gain.setTargetAtTime(volume, ctx.currentTime, 0.04);
+  }, []);
+
+  const stopAnnounce = useCallback(() => {
+    const source = voiceSourceRef.current;
+    voiceSourceRef.current = null;
+    if (source) {
+      try {
+        source.stop();
+      } catch {
+        // already stopped
+      }
+    }
+    setMusicVolume(BG_VOLUME);
+  }, [setMusicVolume]);
+
+  const loadMusicBuffer = useCallback(async (ctx: AudioContext) => {
+    if (musicBufferRef.current) return musicBufferRef.current;
+    const res = await fetch(BG_MUSIC_SRC);
+    if (!res.ok) {
+      throw new Error('Ֆոնային երաժշտությունը չբեռնվեց');
+    }
+    const decoded = await ctx.decodeAudioData(await res.arrayBuffer());
+    musicBufferRef.current = decoded;
+    return decoded;
+  }, []);
+
+  const startMusic = useCallback(
+    (ctx: AudioContext, buffer: AudioBuffer) => {
+      if (musicSourceRef.current) return;
+      const gain = musicGainRef.current ?? ctx.createGain();
+      gain.gain.value = BG_VOLUME;
+      gain.connect(ctx.destination);
+      musicGainRef.current = gain;
+
+      const source = ctx.createBufferSource();
+      source.buffer = buffer;
+      source.loop = true;
+      source.connect(gain);
+      source.start();
+      musicSourceRef.current = source;
+    },
+    []
+  );
+
+  const decodeVoice = useCallback(
+    async (ctx: AudioContext, pair: Pair) => {
+      const key = pairKey(pair);
+      const cached = voiceBufferRef.current.get(key);
+      if (cached) return cached;
+      const raw = await fetchAnnounceBuffer(
+        slideToken,
+        pair,
+        announceCacheRef.current
+      );
+      const decoded = await ctx.decodeAudioData(raw);
+      voiceBufferRef.current.set(key, decoded);
+      return decoded;
+    },
+    [slideToken]
+  );
+
   const playAnnounce = useCallback(
-    async (pair: Pair, opts?: { force?: boolean }) => {
-      if (muted) return;
-      if (!opts?.force && !audioUnlocked) return;
+    async (pair: Pair) => {
+      if (!audioUnlockedRef.current) return;
+      const ctx = audioCtxRef.current;
+      if (!ctx || ctx.state !== 'running') return;
       const seq = ++announceSeqRef.current;
       stopAnnounce();
       try {
         setAudioError(null);
-        const url = await fetchAnnounceUrl(
-          slideToken,
-          pair,
-          audioCacheRef.current
-        );
-        if (seq !== announceSeqRef.current || muted) return;
-        const audio = audioRef.current ?? new Audio();
-        audioRef.current = audio;
-        audio.volume = 1;
-        audio.src = url;
-        await audio.play();
+        const buffer = await decodeVoice(ctx, pair);
+        if (seq !== announceSeqRef.current || !audioUnlockedRef.current) return;
+        const source = ctx.createBufferSource();
+        const gain = ctx.createGain();
+        gain.gain.value = 1;
+        source.buffer = buffer;
+        source.connect(gain);
+        gain.connect(ctx.destination);
+        source.onended = () => {
+          if (voiceSourceRef.current === source) {
+            voiceSourceRef.current = null;
+            setMusicVolume(BG_VOLUME);
+            document.documentElement.dataset.ssVoice = 'ended';
+          }
+        };
+        setMusicVolume(BG_DUCK_VOLUME);
+        source.start();
+        voiceSourceRef.current = source;
+        document.documentElement.dataset.ssVoice = 'playing';
       } catch (err) {
         if (seq !== announceSeqRef.current) return;
+        setMusicVolume(BG_VOLUME);
         const message =
           err instanceof Error ? err.message : 'Ձայնը չհաջողվեց նվագարկել';
+        console.error('[Secret Santa voice]', err);
         setAudioError(message);
       }
     },
-    [audioUnlocked, muted, slideToken, stopAnnounce]
+    [decodeVoice, setMusicVolume, stopAnnounce]
   );
 
   const prefetchAll = useCallback(async () => {
+    const ctx = audioCtxRef.current;
     for (const pair of pairs) {
       try {
-        await fetchAnnounceUrl(slideToken, pair, audioCacheRef.current);
+        if (ctx) {
+          await decodeVoice(ctx, pair);
+        } else {
+          await fetchAnnounceBuffer(
+            slideToken,
+            pair,
+            announceCacheRef.current
+          );
+        }
       } catch {
         // Անհատական ձախողումը չի կանգնեցնում մնացածը
       }
     }
-  }, [pairs, slideToken]);
+  }, [decodeVoice, pairs, slideToken]);
 
-  const unlockAudio = useCallback(async () => {
-    setAudioError(null);
+  const startShowAudio = useCallback(async () => {
+    if (startingRef.current || audioUnlockedRef.current) return;
+    startingRef.current = true;
     setAudioBusy(true);
+    setAudioError(null);
     try {
-      // Unlock HTML audio pipeline այս gesture-ով
-      const audio = audioRef.current ?? new Audio();
-      audioRef.current = audio;
-      audio.volume = 1;
-      // Կարճ silent data URI՝ autoplay policy-ն բացելու համար
-      audio.src =
-        'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA=';
-      try {
-        await audio.play();
-      } catch {
-        // ignore warmup errors
+      const ctx = getAudioContext();
+      if (ctx.state !== 'running') {
+        await ctx.resume();
       }
-      audio.pause();
-
+      if (ctx.state !== 'running') {
+        throw new Error('suspended');
+      }
+      const music = await loadMusicBuffer(ctx);
+      startMusic(ctx, music);
+      audioUnlockedRef.current = true;
       setAudioUnlocked(true);
-      if (current) {
-        await playAnnounce(current, { force: true });
-      }
+      document.documentElement.dataset.ssAudio = 'on';
       void prefetchAll();
+    } catch (err) {
+      audioUnlockedRef.current = false;
+      setAudioUnlocked(false);
+      document.documentElement.dataset.ssAudio = 'off';
+      const name = err instanceof Error ? err.name : '';
+      const message = err instanceof Error ? err.message : '';
+      const blocked = message === 'suspended' || name === 'NotAllowedError';
+      if (!blocked) {
+        console.error('[Secret Santa audio]', err);
+        setAudioError(
+          err instanceof Error ? err.message : 'Ձայնը չհաջողվեց միացնել'
+        );
+      }
     } finally {
+      startingRef.current = false;
       setAudioBusy(false);
     }
-  }, [current, playAnnounce, prefetchAll]);
+  }, [
+    getAudioContext,
+    loadMusicBuffer,
+    prefetchAll,
+    startMusic,
+  ]);
+
+  const unlockAudio = useCallback(() => {
+    void startShowAudio();
+  }, [startShowAudio]);
 
   const snow = useMemo(
     () =>
@@ -279,34 +391,62 @@ export default function SecretSantaLiveClient({
     };
   }, [applyIndex, index, slideToken, total]);
 
-  // Ձայն՝ միայն unlock-ից հետո, սլայդ մտնելիս
   useEffect(() => {
-    if (!audioUnlocked || muted || total <= 0 || phase !== 'in' || !current) {
+    audioUnlockedRef.current = audioUnlocked;
+  }, [audioUnlocked]);
+
+  useEffect(() => {
+    void prefetchAll();
+  }, [prefetchAll]);
+
+  // Եթե բրաուզերը ձայնը թույլ է տալիս՝ միացնել առանց սեղմման
+  useEffect(() => {
+    void startShowAudio();
+  }, [startShowAudio]);
+
+  useEffect(() => {
+    if (audioUnlocked) return;
+    const unlock = () => {
+      void startShowAudio();
+    };
+    window.addEventListener('pointerdown', unlock);
+    window.addEventListener('keydown', unlock);
+    return () => {
+      window.removeEventListener('pointerdown', unlock);
+      window.removeEventListener('keydown', unlock);
+    };
+  }, [audioUnlocked, startShowAudio]);
+
+  // Ձայնը պարտադիր է՝ ամեն սլայդ մտնելիս
+  useEffect(() => {
+    if (!audioUnlocked || total <= 0 || phase !== 'in' || !current) {
       return;
     }
     const timer = window.setTimeout(() => {
       void playAnnounce(current);
-    }, 500);
+    }, 420);
     return () => {
       window.clearTimeout(timer);
-      // Մի՛ cancel-իր cleanup-ում՝ Strict Mode-ը կկտրի ձայնը
     };
-  }, [audioUnlocked, current, index, muted, phase, playAnnounce, total]);
+  }, [audioUnlocked, current, index, phase, playAnnounce, total]);
 
   useEffect(() => {
     if (phase === 'out') stopAnnounce();
   }, [phase, stopAnnounce]);
 
   useEffect(() => {
-    if (muted) stopAnnounce();
-  }, [muted, stopAnnounce]);
-
-  useEffect(() => {
-    const cache = audioCacheRef.current;
     return () => {
       stopAnnounce();
-      for (const url of cache.values()) URL.revokeObjectURL(url);
-      cache.clear();
+      try {
+        musicSourceRef.current?.stop();
+      } catch {
+        // ignore
+      }
+      musicSourceRef.current = null;
+      void audioCtxRef.current?.close();
+      audioCtxRef.current = null;
+      delete document.documentElement.dataset.ssAudio;
+      delete document.documentElement.dataset.ssVoice;
     };
   }, [stopAnnounce]);
 
@@ -327,20 +467,23 @@ export default function SecretSantaLiveClient({
 
   return (
     <div className="ss-live-stage" role="presentation">
-      {!audioUnlocked && !muted ? (
+      {!audioUnlocked ? (
         <button
           type="button"
           className="ss-live-unlock"
-          onClick={() => void unlockAudio()}
+          onClick={unlockAudio}
           disabled={audioBusy}
         >
           {audioBusy
-            ? 'Ձայնը պատրաստվում է…'
+            ? 'Ձայնը միանում է…'
             : 'Սեղմիր՝ ձայնը միացնելու համար'}
           {audioError ? (
             <span className="ss-live-unlock-error">{audioError}</span>
           ) : null}
         </button>
+      ) : null}
+      {audioUnlocked && audioError ? (
+        <p className="ss-live-audio-error">{audioError}</p>
       ) : null}
       <div className="ss-live-frame" aria-live="polite">
         <div className="ss-live-aurora ss-live-aurora--a" aria-hidden />
@@ -404,15 +547,6 @@ export default function SecretSantaLiveClient({
           </div>
 
           <div className="ss-live-progress-wrap">
-            <button
-              type="button"
-              className={`ss-live-mute${muted ? ' is-muted' : ''}`}
-              onClick={() => setMuted((v) => !v)}
-              aria-pressed={muted}
-              title={muted ? 'Ձայնը միացնել' : 'Ձայնը անջատել'}
-            >
-              {muted ? 'Ձայնը անջատված է' : 'Ձայնով'}
-            </button>
             <p className="ss-live-count">
               <span className="ss-live-count-num">{index + 1}</span>
               <span className="ss-live-count-sep">/</span>

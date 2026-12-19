@@ -116,6 +116,7 @@ async function ensureEventForBooking(bookingId: number) {
       title: `Secret Santa · ${booking.customerName}`,
       editToken: createSecretSantaToken(),
       slideToken: createSecretSantaToken(),
+      currentIndex: -1,
     },
     include: EVENT_INCLUDE,
   });
@@ -420,7 +421,10 @@ export async function getSecretSantaBySlideToken(slideToken: string) {
     }));
 
   const max = Math.max(0, pairs.length - 1);
-  const currentIndex = Math.min(Math.max(0, event.currentIndex), max);
+  const started = event.currentIndex >= 0;
+  const currentIndex = started
+    ? Math.min(event.currentIndex, max)
+    : 0;
 
   return {
     success: true as const,
@@ -428,6 +432,7 @@ export async function getSecretSantaBySlideToken(slideToken: string) {
       title: event.title,
       customerName: event.booking.customerName,
       currentIndex,
+      started,
       pairs,
     },
   };
@@ -452,17 +457,19 @@ export async function getSecretSantaSlideIndex(slideToken: string) {
   }
 
   const max = Math.max(0, event._count.pairs - 1);
+  const started = event.currentIndex >= 0;
   return {
     success: true as const,
-    currentIndex: Math.min(Math.max(0, event.currentIndex), max),
+    currentIndex: started ? Math.min(event.currentIndex, max) : 0,
+    started,
     total: event._count.pairs,
   };
 }
 
-/** Պուլտ՝ հաջորդ / նախորդ / reset */
+/** Պուլտ՝ սկսել / հաջորդ / նախորդ / reset */
 export async function stepSecretSantaSlide(input: {
   slideToken: string;
-  direction: 'next' | 'prev' | 'reset';
+  direction: 'next' | 'prev' | 'reset' | 'start';
 }) {
   const token = (input.slideToken || '').trim();
   if (!token) {
@@ -486,9 +493,20 @@ export async function stepSecretSantaSlide(input: {
     return { success: false as const, error: 'Զույգեր չկան' };
   }
 
+  const started = event.currentIndex >= 0;
   let nextIndex = event.currentIndex;
+
   if (input.direction === 'reset') {
+    nextIndex = -1;
+  } else if (input.direction === 'start') {
     nextIndex = 0;
+  } else if (!started) {
+    return {
+      success: true as const,
+      currentIndex: 0,
+      started: false,
+      total,
+    };
   } else if (input.direction === 'next') {
     nextIndex = (event.currentIndex + 1) % total;
   } else {
@@ -500,5 +518,10 @@ export async function stepSecretSantaSlide(input: {
     data: { currentIndex: nextIndex },
   });
 
-  return { success: true as const, currentIndex: nextIndex, total };
+  return {
+    success: true as const,
+    currentIndex: nextIndex < 0 ? 0 : nextIndex,
+    started: nextIndex >= 0,
+    total,
+  };
 }

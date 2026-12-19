@@ -14,6 +14,7 @@ interface SecretSantaLiveClientProps {
   title: string;
   pairs: Pair[];
   initialIndex: number;
+  initialStarted: boolean;
 }
 
 const BG_MUSIC_SRC = '/audio/secret-santa-bg.mp3';
@@ -77,10 +78,12 @@ export default function SecretSantaLiveClient({
   title,
   pairs,
   initialIndex,
+  initialStarted,
 }: SecretSantaLiveClientProps) {
   const [index, setIndex] = useState(
     Math.min(Math.max(0, initialIndex), Math.max(0, pairs.length - 1))
   );
+  const [started, setStarted] = useState(initialStarted);
   const [phase, setPhase] = useState<'in' | 'out'>('in');
   const [direction, setDirection] = useState<1 | -1>(1);
   const [audioUnlocked, setAudioUnlocked] = useState(false);
@@ -377,7 +380,16 @@ export default function SecretSantaLiveClient({
     const tick = async () => {
       const result = await getSecretSantaSlideIndex(slideToken);
       if (cancelled || !result.success) return;
-      if (result.currentIndex !== index) {
+      if (result.started !== started) {
+        setStarted(result.started);
+        if (!result.started) {
+          stopAnnounce();
+          setIndex(0);
+          setPhase('in');
+          return;
+        }
+      }
+      if (result.started && result.currentIndex !== index) {
         applyIndex(result.currentIndex);
       }
     };
@@ -389,7 +401,7 @@ export default function SecretSantaLiveClient({
       cancelled = true;
       window.clearInterval(id);
     };
-  }, [applyIndex, index, slideToken, total]);
+  }, [applyIndex, index, slideToken, started, stopAnnounce, total]);
 
   useEffect(() => {
     audioUnlockedRef.current = audioUnlocked;
@@ -419,7 +431,7 @@ export default function SecretSantaLiveClient({
 
   // Ձայնը պարտադիր է՝ ամեն սլայդ մտնելիս
   useEffect(() => {
-    if (!audioUnlocked || total <= 0 || phase !== 'in' || !current) {
+    if (!started || !audioUnlocked || total <= 0 || phase !== 'in' || !current) {
       return;
     }
     const timer = window.setTimeout(() => {
@@ -428,7 +440,7 @@ export default function SecretSantaLiveClient({
     return () => {
       window.clearTimeout(timer);
     };
-  }, [audioUnlocked, current, index, phase, playAnnounce, total]);
+  }, [audioUnlocked, current, index, phase, playAnnounce, started, total]);
 
   useEffect(() => {
     if (phase === 'out') stopAnnounce();
@@ -547,20 +559,42 @@ export default function SecretSantaLiveClient({
           </div>
 
           <div className="ss-live-progress-wrap">
-            <p className="ss-live-count">
-              <span className="ss-live-count-num">{index + 1}</span>
-              <span className="ss-live-count-sep">/</span>
-              <span>{total}</span>
-            </p>
-            <div className="ss-live-track" aria-hidden>
-              <div
-                className="ss-live-track-fill"
-                style={{ width: `${progress}%` }}
-              />
-            </div>
+            {started ? (
+              <>
+                <p className="ss-live-count">
+                  <span className="ss-live-count-num">{index + 1}</span>
+                  <span className="ss-live-count-sep">/</span>
+                  <span>{total}</span>
+                </p>
+                <div className="ss-live-track" aria-hidden>
+                  <div
+                    className="ss-live-track-fill"
+                    style={{ width: `${progress}%` }}
+                  />
+                </div>
+              </>
+            ) : (
+              <p className="ss-live-wait-label">Սպասում</p>
+            )}
           </div>
         </header>
 
+        {!started ? (
+          <div className="ss-live-intro">
+            <div className="ss-live-intro-orb" aria-hidden>
+              <span className="ss-live-ring" />
+              <span className="ss-live-ring ss-live-ring--delay" />
+              <img
+                src="/images/secret-santa/gift-cut-green.png"
+                alt=""
+                draggable={false}
+              />
+            </div>
+            <p className="ss-live-intro-kicker">Secret Santa</p>
+            <h2 className="ss-live-intro-title">{title}</h2>
+            <p className="ss-live-intro-copy">Խաղը դեռ չի սկսվել</p>
+          </div>
+        ) : (
         <div
           key={index}
           className={`ss-live-reveal is-${phase}`}
@@ -594,7 +628,9 @@ export default function SecretSantaLiveClient({
             <span className="ss-live-underline ss-live-underline--gold" aria-hidden />
           </div>
         </div>
+        )}
 
+        {started ? (
         <footer className="ss-live-foot" aria-hidden>
           <div className="ss-live-steps">
             {pairs.map((_, i) => (
@@ -611,6 +647,7 @@ export default function SecretSantaLiveClient({
             ))}
           </div>
         </footer>
+        ) : null}
       </div>
     </div>
   );

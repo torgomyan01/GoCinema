@@ -41,6 +41,7 @@ export default async function SecretSantaRemotePage({
         title={result.event.title}
         pairs={result.event.pairs}
         initialIndex={result.event.currentIndex}
+        initialStarted={result.event.started}
       />
     </>
   );

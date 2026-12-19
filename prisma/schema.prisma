@@ -618,8 +618,8 @@ model SecretSantaEvent {
   editToken    String   @unique @db.VarChar(48)
   /// Պրոյեկտորի սլայդերի հղում
   slideToken   String   @unique @db.VarChar(48)
-  /// Պուլտով կառավարվող ընթացիկ սլայդ (0-based)
-  currentIndex Int      @default(0)
+  /// Պուլտով կառավարվող ընթացիկ սլայդ (0-based)։ -1՝ դեռ չի սկսվել
+  currentIndex Int      @default(-1)
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
 

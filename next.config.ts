@@ -14,6 +14,7 @@ const nextConfig = {
     // Отключаем проверку TypeScript во время production build (опционально)
     ignoreBuildErrors: false,
   },
+  serverExternalPackages: ['msedge-tts', 'ws'],
   experimental: {
     esmExternals: true,
     serverActions: {

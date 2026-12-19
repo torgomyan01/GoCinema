@@ -5,11 +5,41 @@ import {
   hasElevenLabsConfig,
   secretSantaVoiceId,
 } from '@/lib/elevenlabs';
+import { secretSantaEdgeTextToSpeech } from '@/lib/secret-santa-edge-tts';
 import { buildSecretSantaAnnouncePhrase } from '@/lib/secret-santa-announce';
 import {
   getAnnounceCache,
   setAnnounceCache,
 } from '@/lib/secret-santa-announce-cache';
+import {
+  readStoredSecretSantaTts,
+  writeStoredSecretSantaTts,
+} from '@/lib/secret-santa-tts-store';
+
+const inflight = new Map<string, Promise<Buffer>>();
+
+async function synthesizeAnnounce(phrase: string, voice: string): Promise<Buffer> {
+  if (hasElevenLabsConfig()) {
+    try {
+      const { bytes } = await elevenLabsTextToSpeech(phrase, { voiceId: voice });
+      return bytes;
+    } catch {
+      // ElevenLabs-ը սերվերից կարող է արգելափակված կամ սպառված լինել
+    }
+  }
+  const fallback = await secretSantaEdgeTextToSpeech(phrase);
+  return fallback.bytes;
+}
+
+function synthesizeOnce(cacheKey: string, phrase: string, voice: string) {
+  const pending = inflight.get(cacheKey);
+  if (pending) return pending;
+  const task = synthesizeAnnounce(phrase, voice).finally(() => {
+    inflight.delete(cacheKey);
+  });
+  inflight.set(cacheKey, task);
+  return task;
+}
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -21,13 +51,6 @@ type Body = {
 };
 
 export async function POST(req: NextRequest) {
-  if (!hasElevenLabsConfig()) {
-    return NextResponse.json(
-      { error: 'ElevenLabs կարգավորված չէ' },
-      { status: 503 }
-    );
-  }
-
   let body: Body;
   try {
     body = (await req.json()) as Body;
@@ -72,8 +95,22 @@ export async function POST(req: NextRequest) {
 
   const voice = secretSantaVoiceId();
   const cacheKey = `${slideToken}::${voice}::${phrase}`;
+  const stored = await readStoredSecretSantaTts(voice, phrase);
+  if (stored) {
+    setAnnounceCache(cacheKey, 'audio/mpeg', stored);
+    return new NextResponse(new Uint8Array(stored), {
+      status: 200,
+      headers: {
+        'Content-Type': 'audio/mpeg',
+        'Cache-Control': 'private, max-age=3600',
+        'X-Announce-Cache': 'disk',
+      },
+    });
+  }
+
   const cached = getAnnounceCache(cacheKey);
   if (cached) {
+    await writeStoredSecretSantaTts(voice, phrase, cached.bytes);
     return new NextResponse(new Uint8Array(cached.bytes), {
       status: 200,
       headers: {
@@ -85,14 +122,13 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    const { mime, bytes } = await elevenLabsTextToSpeech(phrase, {
-      voiceId: voice,
-    });
-    setAnnounceCache(cacheKey, mime, bytes);
+    const bytes = await synthesizeOnce(cacheKey, phrase, voice);
+    setAnnounceCache(cacheKey, 'audio/mpeg', bytes);
+    await writeStoredSecretSantaTts(voice, phrase, bytes);
     return new NextResponse(new Uint8Array(bytes), {
       status: 200,
       headers: {
-        'Content-Type': mime,
+        'Content-Type': 'audio/mpeg',
         'Cache-Control': 'private, max-age=3600',
         'X-Announce-Cache': 'miss',
       },

@@ -1,3 +1,5 @@
+import { isLikelyMp3 } from '@/lib/mp3-audio';
+
 const ELEVEN_BASE = 'https://api.elevenlabs.io';
 export const SMM_VIDEO_MAX_SECONDS = 15;
 
@@ -67,6 +69,7 @@ async function elevenFetch(path: string, init: RequestInit): Promise<Response> {
   return fetch(`${ELEVEN_BASE}${path}`, {
     ...init,
     cache: 'no-store',
+    redirect: 'manual',
     headers: {
       'User-Agent': 'GoCinema/1.0 (+https://gocinema.am)',
       'xi-api-key': key,
@@ -94,12 +97,23 @@ export async function elevenLabsTextToSpeech(
     }
   );
 
+  if (res.status >= 300 && res.status < 400) {
+    throw new Error(
+      'ElevenLabs-ը արգելափակել է սերվերի հասանելիությունը'
+    );
+  }
+
   if (!res.ok) {
     const detail = await res.text().catch(() => '');
     throw new Error(elevenErrorMessage(res.status, detail));
   }
 
   const bytes = Buffer.from(await res.arrayBuffer());
+  if (!isLikelyMp3(bytes)) {
+    throw new Error(
+      'ElevenLabs-ը ձայնի փոխարեն սխալի էջ է վերադարձրել։ Սերվերի IP-ն կարող է արգելափակված լինել։'
+    );
+  }
   return { mime: 'audio/mpeg', bytes };
 }
 

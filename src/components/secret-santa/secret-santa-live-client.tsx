@@ -2,6 +2,13 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { getSecretSantaSlideIndex } from '@/app/actions/secret-santa';
+import {
+  canUseBrowserSpeech,
+  speakArmenianBrowser,
+  stopBrowserSpeech,
+} from '@/lib/browser-armenian-speech';
+import { isLikelyMp3 } from '@/lib/mp3-audio';
+import { buildSecretSantaAnnouncePhrase } from '@/lib/secret-santa-announce';
 import './secret-santa-live.css';
 
 interface Pair {
@@ -48,6 +55,9 @@ async function fetchAnnounceBuffer(
     throw new Error(detail || `Announce failed (${res.status})`);
   }
   const buffer = await res.arrayBuffer();
+  if (!isLikelyMp3(buffer)) {
+    throw new Error('Announce returned non-audio');
+  }
   cache.set(key, buffer);
   return buffer.slice(0);
 }
@@ -130,6 +140,7 @@ export default function SecretSantaLiveClient({
       }
     }
     setMusicVolume(BG_VOLUME);
+    stopBrowserSpeech();
   }, [setMusicVolume]);
 
   const loadMusicBuffer = useCallback(async (ctx: AudioContext) => {
@@ -171,7 +182,7 @@ export default function SecretSantaLiveClient({
         pair,
         announceCacheRef.current
       );
-      const decoded = await ctx.decodeAudioData(raw);
+      const decoded = await ctx.decodeAudioData(raw.slice(0));
       voiceBufferRef.current.set(key, decoded);
       return decoded;
     },
@@ -208,10 +219,28 @@ export default function SecretSantaLiveClient({
         document.documentElement.dataset.ssVoice = 'playing';
       } catch (err) {
         if (seq !== announceSeqRef.current) return;
+        console.error('[Secret Santa voice]', err);
+        const phrase = buildSecretSantaAnnouncePhrase(
+          pair.giverName,
+          pair.receiverName
+        );
+        if (canUseBrowserSpeech() && phrase) {
+          try {
+            setMusicVolume(BG_DUCK_VOLUME);
+            document.documentElement.dataset.ssVoice = 'playing';
+            await speakArmenianBrowser(phrase);
+            if (seq !== announceSeqRef.current) return;
+            setMusicVolume(BG_VOLUME);
+            document.documentElement.dataset.ssVoice = 'ended';
+            setAudioError(null);
+            return;
+          } catch (fallbackErr) {
+            console.error('[Secret Santa voice fallback]', fallbackErr);
+          }
+        }
         setMusicVolume(BG_VOLUME);
         const message =
           err instanceof Error ? err.message : 'Ձայնը չհաջողվեց նվագարկել';
-        console.error('[Secret Santa voice]', err);
         setAudioError(message);
       }
     },
